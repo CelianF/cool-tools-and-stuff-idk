@@ -148,7 +148,22 @@ private struct ShortcutRecorder: View {
 private struct EmojiPane: View {
     @Bindable private var settings = AppSettings.shared
     @State private var globeUsage = GlobeKey.current
+    @State private var newEmoji = ""
+    @State private var newWords = ""
+    @FocusState private var wordsFocused: Bool
     private let store = EmojiStore.shared
+
+    private var resolvedEmoji: String? {
+        guard let first = newEmoji.trimmingCharacters(in: .whitespaces).first else { return nil }
+        return store.byChar[String(first)]?.char
+    }
+
+    private func add() {
+        guard let emoji = resolvedEmoji else { return }
+        settings.addWords(newWords.split(separator: ",").map(String.init), to: emoji)
+        newEmoji = ""
+        newWords = ""
+    }
 
     var body: some View {
         Form {
@@ -186,10 +201,64 @@ private struct EmojiPane: View {
                 Button("Clear Recently Used") { settings.recentEmoji = [] }
                     .disabled(settings.recentEmoji.isEmpty)
             }
+            Section {
+                ForEach(settings.customWords.keys.sorted(), id: \.self) { char in
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(char).font(.system(size: 22))
+                        Spacer()
+                        FlowWords(words: settings.customWords[char] ?? []) { settings.removeWord($0, from: char) }
+                    }
+                }
+                HStack {
+                    Button {
+                        EmojiPicker.shared.choose { newEmoji = $0; wordsFocused = true }
+                    } label: {
+                        Group {
+                            if newEmoji.isEmpty { Image(systemName: "plus").font(.system(size: 18, weight: .semibold)) }
+                            else { Text(newEmoji).font(.system(size: 24)) }
+                        }
+                        .frame(width: 40, height: 40)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .background(.primary.opacity(0.08), in: .rect(cornerRadius: 10))
+                    .help("Choose an emoji")
+                    TextField("words, separated, by commas", text: $newWords)
+                        .focused($wordsFocused)
+                        .onSubmit(add)
+                    Button("Add", action: add).disabled(resolvedEmoji == nil || newWords.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            } header: {
+                Text("Custom search words")
+            } footer: {
+                Text("Teach the picker your own words: they rank above the built-in names. Click + to choose the emoji, then type its words.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             globeUsage = GlobeKey.current
+        }
+    }
+}
+
+/// A wrapping row of removable word chips.
+private struct FlowWords: View {
+    let words: [String]
+    let remove: (String) -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(words, id: \.self) { word in
+                HStack(spacing: 3) {
+                    Text(word)
+                    Button { remove(word) } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.plain).foregroundStyle(.secondary)
+                }
+                .font(.callout)
+                .padding(.horizontal, 8).padding(.vertical, 3)
+                .background(.primary.opacity(0.08), in: .capsule)
+            }
         }
     }
 }

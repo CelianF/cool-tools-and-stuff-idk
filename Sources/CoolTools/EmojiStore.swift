@@ -66,7 +66,7 @@ final class EmojiStore {
 
     func loadNow() {
         all = Self.read()
-        for e in all { byChar[e.char] = e }
+        for e in all { byChar[e.char] = e; e.tones?.forEach { byChar[$0] = e } }
     }
 
     private static func read() -> [Emoji] {
@@ -127,11 +127,19 @@ final class EmojiStore {
         guard !terms.isEmpty else {
             return all.filter { $0.char.contains(query.trimmingCharacters(in: .whitespaces)) }
         }
+        // Words the user added outrank the built-in names, name bonus included.
+        var custom: [Int: [String]] = [:]
+        for (char, words) in AppSettings.shared.customWords {
+            if let e = byChar[char] { custom[e.id, default: []] += words.flatMap(Self.tokens) }
+        }
         var scored: [(Emoji, Int)] = []
         for e in all {
             var score = 0
+            let mine = custom[e.id] ?? []
             for term in terms {
-                if e.nameTokens.contains(term) { score += 4 }
+                if mine.contains(term) { score += 40 }
+                else if mine.contains(where: { $0.hasPrefix(term) }) { score += 30 }
+                else if e.nameTokens.contains(term) { score += 4 }
                 else if e.nameTokens.contains(where: { $0.hasPrefix(term) }) { score += 3 }
                 else if e.keywordTokens.contains(term) { score += 2 }
                 else if e.keywordTokens.contains(where: { $0.hasPrefix(term) }) { score += 1 }

@@ -13,6 +13,10 @@ final class EmojiPicker: NSObject, NSWindowDelegate {
 
     let model = PickerModel()
     private var keyMonitor: Any?
+    /// Where keys and emoji go: the app that was frontmost when the picker opened.
+    private var target = EmojiTyper.Target.system
+    /// Set by `choose`: the picked emoji goes here instead of being typed.
+    private var onPick: ((String) -> Void)?
     private var openedAt = Date.distantPast
     private lazy var panel: KeyPanel = {
         let panel = KeyPanel(contentRect: NSRect(origin: .zero, size: Self.size),
@@ -45,13 +49,22 @@ final class EmojiPicker: NSObject, NSWindowDelegate {
         let quick = Date().timeIntervalSince(openedAt) < Self.doubleTapInterval
         close()
         if quick, let last = AppSettings.shared.recentEmoji.first {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { EmojiTyper.type(last) }
+            let target = target
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { EmojiTyper.type(last, to: target) }
         }
     }
 
+    /// Opens the picker to choose an emoji for our own UI (e.g. Settings) instead of typing it.
+    func choose(_ handler: @escaping (String) -> Void) {
+        open()
+        onPick = handler
+    }
+
     func open(requireTextField: Bool = false) {
+        onPick = nil
         let focus = TextFocus.current()
         if requireTextField, focus == nil { return }
+        target = EmojiTyper.Target.current(excluding: panel)
         model.reset()
         panel.setFrameOrigin(origin(near: focus?.caret))
         panel.makeKeyAndOrderFront(nil)
@@ -64,14 +77,21 @@ final class EmojiPicker: NSObject, NSWindowDelegate {
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
         panel.orderOut(nil)
+        // Over one of our own windows (Settings), hand the keyboard back to it.
+        if case .window(let window) = target { window.makeKey() }
     }
 
     func windowDidResignKey(_ notification: Notification) { close() }
 
     func insert(_ text: String, keepOpen: Bool = false) {
+        if let onPick {
+            close()
+            return onPick(text)
+        }
         AppSettings.shared.noteRecent(text)
         if !keepOpen { close() }
-        DispatchQueue.main.asyncAfter(deadline: .now() + (keepOpen ? 0 : 0.05)) { EmojiTyper.type(text) }
+        let target = target
+        DispatchQueue.main.asyncAfter(deadline: .now() + (keepOpen ? 0 : 0.05)) { EmojiTyper.type(text, to: target) }
     }
 
     private func handleKey(_ event: NSEvent) -> NSEvent? {
@@ -85,6 +105,10 @@ final class EmojiPicker: NSObject, NSWindowDelegate {
         case kVK_RightArrow: model.move(dx: 1, dy: 0)
         case kVK_UpArrow: model.move(dx: 0, dy: -1)
         case kVK_DownArrow: model.move(dx: 0, dy: 1)
+        // Nothing typed yet: delete belongs to the app underneath, so editing carries on as usual.
+        case kVK_Delete, kVK_ForwardDelete:
+            guard model.query.isEmpty else { return event }
+            EmojiTyper.forward(event, to: target)
         default: return event
         }
         return nil
@@ -112,6 +136,11 @@ struct TextFocus {
 
     static func current() -> TextFocus? {
         guard let front = NSWorkspace.shared.frontmostApplication else { return nil }
+        // Asking our own process through Accessibility from the main thread just times out.
+        if front.processIdentifier == getpid() {
+            guard let text = NSApp.keyWindow?.firstResponder as? NSTextView, text.isEditable else { return nil }
+            return TextFocus(caret: text.firstRect(forCharacterRange: text.selectedRange(), actualRange: nil))
+        }
         let app = AXUIElementCreateApplication(front.processIdentifier)
         AXUIElementSetMessagingTimeout(app, 0.3)
         guard let el: AXUIElement = copy(app, kAXFocusedUIElementAttribute) ?? copy(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute),
@@ -211,8 +240,40 @@ final class KeyPanel: NSPanel {
 }
 
 enum EmojiTyper {
-    /// Types text into the frontmost app as synthetic key events, without touching the clipboard.
-    static func type(_ text: String) {
+    /// The picker's panel takes the keyboard, so events posted to the system would come straight back to it.
+    /// Keys and text are sent to the app that was in front instead.
+    enum Target {
+        case app(pid_t)
+        case window(NSWindow)
+        case system
+
+        static func current(excluding panel: NSWindow) -> Target {
+            guard let front = NSWorkspace.shared.frontmostApplication else { return .system }
+            guard front.processIdentifier == getpid() else { return .app(front.processIdentifier) }
+            if let window = NSApp.keyWindow, window !== panel { return .window(window) }
+            return .system
+        }
+    }
+
+    /// Replays a key press (arrows, delete, with their modifiers and auto-repeat) in the target.
+    static func forward(_ event: NSEvent, to target: Target) {
+        switch target {
+        case .window(let window):
+            window.firstResponder?.keyDown(with: event)
+        case .app, .system:
+            guard let down = event.cgEvent?.copy(), let up = event.cgEvent?.copy() else { return }
+            up.type = .keyUp
+            post(down, to: target)
+            post(up, to: target)
+        }
+    }
+
+    /// Types text into the target as synthetic key events, without touching the clipboard.
+    static func type(_ text: String, to target: Target) {
+        if case .window(let window) = target {
+            (window.firstResponder as? NSTextView)?.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+            return
+        }
         let source = CGEventSource(stateID: .hidSystemState)
         var chunk: [UniChar] = []
         func flush() {
@@ -221,8 +282,7 @@ enum EmojiTyper {
                 guard let e = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else { continue }
                 e.flags = []
                 e.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
-                e.setIntegerValueField(.eventSourceUserData, value: KeyEngine.syntheticMarker)
-                e.post(tap: .cghidEventTap)
+                post(e, to: target)
             }
             chunk.removeAll()
         }
@@ -232,6 +292,11 @@ enum EmojiTyper {
             chunk += units
         }
         flush()
+    }
+
+    private static func post(_ event: CGEvent, to target: Target) {
+        event.setIntegerValueField(.eventSourceUserData, value: KeyEngine.syntheticMarker)
+        if case .app(let pid) = target { event.postToPid(pid) } else { event.post(tap: .cghidEventTap) }
     }
 }
 

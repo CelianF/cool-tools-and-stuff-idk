@@ -11,7 +11,7 @@ struct CoolToolsApp: App {
         MenuBarExtra(isInserted: $settings.showMenuBarIcon) {
             MenuContent()
         } label: {
-            Image(systemName: caffeine.isActive ? "cup.and.heat.waves.fill" : "sparkles")
+            Image(nsImage: MenuBarIcon.image(awake: caffeine.isActive))
         }
     }
 }
@@ -60,10 +60,8 @@ private struct MenuContent: View {
         if settings.emojiPickerEnabled {
             Button("Emoji Picker") { DispatchQueue.main.async { EmojiPicker.shared.open() } }
         }
-        Button("Dark Mode") { Appearance.set(dark: true) }
-        Button("Light Mode") { Appearance.set(dark: false) }
         Divider()
-        Button("Settings…") { SettingsWindow.show() }.keyboardShortcut(",")
+        Button("Settings…") { DispatchQueue.main.async { SettingsWindow.show() } }.keyboardShortcut(",")
         Button("Quit Cool Tools") { NSApp.terminate(nil) }.keyboardShortcut("q")
     }
 }
@@ -80,8 +78,10 @@ enum SettingsWindow {
             w.center()
             window = w
         }
-        NSApp.activate()
+        // A menu bar app is never frontmost by itself: force it, or the window opens behind everything.
+        NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+        window?.orderFrontRegardless()
     }
 }
 
@@ -93,6 +93,9 @@ enum SelfTest {
         print("emoji renderable:", store.all.count)
         for q in ["standing", "debout", "coeur", "heart", "chat", "pouce", "thumbs up", "drapeau france", "🎉", "visage rieur"] {
             print(q, "->", store.search(q).prefix(8).map(\.char).joined())
+        }
+        for (emoji, words) in AppSettings.shared.customWords {
+            for word in words { print("custom \(emoji) \(word) ->", store.search(word).prefix(8).map(\.char).joined()) }
         }
         print("dark mode:", Appearance.isDark)
         print("lid rule installed:", Caffeine.shared.lidRuleInstalled)
@@ -132,5 +135,36 @@ enum GlobeKey {
         CFPreferencesSetAppValue(key, value as CFNumber, domain)
         CFPreferencesAppSynchronize(domain)
         Shell.run("/System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings", ["-u"])
+    }
+}
+
+
+/// The menu bar glyph: a plain winking face, outlined, and filled while caffeine keeps the Mac awake.
+enum MenuBarIcon {
+    static func image(awake: Bool) -> NSImage {
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
+            NSColor.black.set()
+            let face = NSBezierPath(ovalIn: NSRect(x: 1.75, y: 1.75, width: 14.5, height: 14.5))
+            if awake { face.fill() } else { face.lineWidth = 1.5; face.stroke() }
+
+            // Features are drawn in black on the outline, punched out of the filled face.
+            NSGraphicsContext.current?.compositingOperation = awake ? .clear : .sourceOver
+            NSBezierPath(ovalIn: NSRect(x: 5.6, y: 9.6, width: 2.1, height: 2.1)).fill()
+            let wink = NSBezierPath()
+            wink.move(to: NSPoint(x: 10.2, y: 10.5))
+            wink.curve(to: NSPoint(x: 12.6, y: 10.5), controlPoint1: NSPoint(x: 10.8, y: 11.7), controlPoint2: NSPoint(x: 12, y: 11.7))
+            let smile = NSBezierPath()
+            smile.move(to: NSPoint(x: 5.9, y: 6.9))
+            smile.curve(to: NSPoint(x: 12.1, y: 6.9), controlPoint1: NSPoint(x: 7.2, y: 4.6), controlPoint2: NSPoint(x: 10.8, y: 4.6))
+            for path in [wink, smile] {
+                path.lineWidth = 1.4
+                path.lineCapStyle = .round
+                path.stroke()
+            }
+            NSGraphicsContext.current?.compositingOperation = .sourceOver
+            return true
+        }
+        image.isTemplate = true
+        return image
     }
 }

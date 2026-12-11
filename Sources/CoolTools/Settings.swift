@@ -127,6 +127,8 @@ final class AppSettings {
     /// 0 = default yellow, 1…5 = light → dark.
     var skinTone: Int { didSet { store.set(skinTone, forKey: "skinTone") } }
     var recentEmoji: [String] { didSet { store.set(recentEmoji, forKey: "recentEmoji") } }
+    /// Words the user added to an emoji's search index (emoji → words).
+    var customWords: [String: [String]] { didSet { store.set(customWords, forKey: "customEmojiWords") } }
 
     var capsLockCaffeine: Bool { didSet { store.set(capsLockCaffeine, forKey: "capsLockCaffeine") } }
     var caffeineKeepsDisplayOn: Bool { didSet { store.set(caffeineKeepsDisplayOn, forKey: "caffeineKeepsDisplayOn") } }
@@ -153,6 +155,7 @@ final class AppSettings {
         emojiLanguage = EmojiLanguage(rawValue: store.string(forKey: "emojiLanguage") ?? "") ?? .auto
         skinTone = store.integer(forKey: "skinTone")
         recentEmoji = store.stringArray(forKey: "recentEmoji") ?? []
+        customWords = store.dictionary(forKey: "customEmojiWords") as? [String: [String]] ?? [:]
         capsLockCaffeine = store.bool(forKey: "capsLockCaffeine")
         caffeineKeepsDisplayOn = store.bool(forKey: "caffeineKeepsDisplayOn")
         caffeineLidDisplayOff = store.bool(forKey: "caffeineLidDisplayOff")
@@ -161,6 +164,20 @@ final class AppSettings {
     }
 
     func resetHotkeys() { hotkeys = Hotkey.defaults }
+
+    func addWords(_ words: [String], to emoji: String) {
+        let cleaned = words.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        guard !cleaned.isEmpty else { return }
+        var list = customWords[emoji] ?? []
+        for w in cleaned where !list.contains(where: { $0.caseInsensitiveCompare(w) == .orderedSame }) { list.append(w) }
+        customWords[emoji] = list
+    }
+
+    func removeWord(_ word: String, from emoji: String) {
+        var list = customWords[emoji] ?? []
+        list.removeAll { $0 == word }
+        customWords[emoji] = list.isEmpty ? nil : list
+    }
 
     func noteRecent(_ emoji: String) {
         recentEmoji = Array(([emoji] + recentEmoji.filter { $0 != emoji }).prefix(27))
