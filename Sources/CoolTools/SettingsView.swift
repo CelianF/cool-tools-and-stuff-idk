@@ -336,10 +336,12 @@ private struct ThermalPane: View {
                 LabeledContent("GPU", value: SystemStats.percent(stats.gpu))
                 LabeledContent("Memory", value: "\(SystemStats.bytes(stats.memoryUsed)) of \(SystemStats.bytes(stats.memoryTotal))")
                 LabeledContent("Memory pressure", value: SystemStats.percent(stats.memoryPressure))
-                LabeledContent("Swap", value: SystemStats.bytes(stats.swapUsed))
+                LabeledContent("Swap") {
+                    Text(SystemStats.bytes(stats.swapUsed)).foregroundStyle(stats.swapUsed > 0 ? Color.orange : .primary)
+                }
                 LabeledContent("Network", value: "↓ \(SystemStats.rate(stats.networkDown))  ↑ \(SystemStats.rate(stats.networkUp))")
                 if let free = stats.diskFree, let total = stats.diskTotal {
-                    LabeledContent("Disk", value: "\(SystemStats.bytes(UInt64(free))) free of \(SystemStats.bytes(UInt64(total)))")
+                    LabeledContent("Disk", value: "\(SystemStats.diskBytes(free)) free of \(SystemStats.diskBytes(total))")
                 }
                 if stats.history.count > 1 {
                     Chart(stats.history) { s in

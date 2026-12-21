@@ -161,6 +161,8 @@ final class VolumeMixer {
     private(set) var volumes: [String: Float]
 
     @ObservationIgnored private var routes: [String: Route] = [:]
+    /// When each app last played: a paused app stays in the list for a while so it can be resumed.
+    @ObservationIgnored private var lastPlayed: [String: Date] = [:]
     @ObservationIgnored private var timer: Timer?
 
     private init() {
@@ -219,7 +221,10 @@ final class VolumeMixer {
             guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: id).first else { return nil }
             return AudioApp(bundleID: id, name: app.localizedName ?? id, processes: value.processes, playing: value.playing)
         }
-        .filter { $0.playing || volumes[$0.bundleID] != nil }
+        .filter { app in
+            if app.playing { lastPlayed[app.bundleID] = .now }
+            return app.playing || Date.now.timeIntervalSince(lastPlayed[app.bundleID] ?? .distantPast) < 15 * 60
+        }
         .sorted { ($0.playing ? 0 : 1, $0.name) < ($1.playing ? 0 : 1, $1.name) }
         if list != apps { apps = list }
         for app in list where routes[app.bundleID]?.processes != app.processes { apply(app) }
@@ -248,6 +253,20 @@ final class VolumeMixer {
         } else {
             permissionProblem = true
         }
+    }
+
+    /// Play/pause. Music and Spotify are told directly (so the right app reacts even when another
+    /// one is "now playing"); anything else gets the play/pause media key.
+    func togglePlayback(of app: AudioApp) {
+        let scriptable = ["com.apple.Music", "com.spotify.client", "com.apple.TV", "com.apple.podcasts"]
+        if scriptable.contains(app.bundleID) {
+            let script = "tell application id \"\(app.bundleID)\" to playpause"
+            DispatchQueue.global().async { NSAppleScript(source: script)?.executeAndReturnError(nil) }
+        } else {
+            MediaKey.post(16) // NX_KEYTYPE_PLAY
+        }
+        // The playing flag comes from Core Audio: read it again once the app has reacted.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.refresh() }
     }
 
     private static func owningApp(of app: NSRunningApplication) -> NSRunningApplication {

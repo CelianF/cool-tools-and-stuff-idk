@@ -87,22 +87,38 @@ private struct MenuContent: View {
     private let stats = SystemStats.shared
     private let outputs = AudioOutputs.shared
 
+    private var memoryTitle: String {
+        "Memory \(SystemStats.bytes(stats.memoryUsed)) of \(SystemStats.bytes(stats.memoryTotal)) · Pressure \(SystemStats.percent(stats.memoryPressure))"
+    }
+
     // Every row is a button (plain text rows made the highlight skip around): each opens the
     // matching Activity Monitor tab, Storage settings or the Monitor tab.
     var body: some View {
-        Button("CPU \(SystemStats.percent(stats.cpu)) · GPU \(SystemStats.percent(stats.gpu))") { ActivityMonitor.open(.cpu) }
-        Button("Memory \(SystemStats.bytes(stats.memoryUsed)) of \(SystemStats.bytes(stats.memoryTotal)) · Pressure \(SystemStats.percent(stats.memoryPressure))") {
-            ActivityMonitor.open(.memory)
-        }
-        if stats.swapUsed > 0 { Button("Swap \(SystemStats.bytes(stats.swapUsed))") { ActivityMonitor.open(.memory) } }
-        Button("Network ↓ \(SystemStats.rate(stats.networkDown)) ↑ \(SystemStats.rate(stats.networkUp))") { ActivityMonitor.open(.network) }
-        if let free = stats.diskFree {
-            Button("Disk \(SystemStats.bytes(UInt64(free))) free") {
-                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.settings.Storage")!)
-            }
-        }
+        Toggle("Caffeinate", isOn: $caffeine.manual)
+        if caffeine.isActive { Text(caffeine.manual ? "Awake (manual)" : "Awake (Caps Lock)") }
+        Divider()
         Button("Temperature \(thermal.format(thermal.cpuTemperature)) · Thermal pressure \(thermal.pressureTitle)") {
             DispatchQueue.main.async { SettingsWindow.show(tab: .monitor) }
+        }
+        Button("CPU \(SystemStats.percent(stats.cpu)) · GPU \(SystemStats.percent(stats.gpu))") { ActivityMonitor.open(.cpu) }
+        // Swapping means memory is short: the memory rows get an orange dot (menus ignore text colour).
+        Button { ActivityMonitor.open(.memory) } label: {
+            if stats.swapUsed > 0 {
+                Label { Text(memoryTitle) } icon: { Image(nsImage: MenuDot.orange) }
+            } else {
+                Text(memoryTitle)
+            }
+        }
+        if stats.swapUsed > 0 {
+            Button { ActivityMonitor.open(.memory) } label: {
+                Label { Text("Swap \(SystemStats.bytes(stats.swapUsed))") } icon: { Image(nsImage: MenuDot.orange) }
+            }
+        }
+        Button("Network ↓ \(SystemStats.rate(stats.networkDown)) ↑ \(SystemStats.rate(stats.networkUp))") { ActivityMonitor.open(.network) }
+        if let free = stats.diskFree {
+            Button("Disk \(SystemStats.diskBytes(free)) free") {
+                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.settings.Storage")!)
+            }
         }
         if let limit = thermal.speedLimit {
             Button("CPU speed limit \(limit) % · \(thermal.availableCPUs ?? 0) CPUs") { DispatchQueue.main.async { SettingsWindow.show(tab: .monitor) } }
@@ -116,9 +132,6 @@ private struct MenuContent: View {
             Text("Output: \(outputs.current?.name ?? "—")")
         }
         Button("Volume Mixer…") { DispatchQueue.main.async { MixerPanel.show() } }
-        Divider()
-        Toggle("Caffeinate", isOn: $caffeine.manual)
-        if caffeine.isActive { Text(caffeine.manual ? "Awake (manual)" : "Awake (Caps Lock)") }
         Divider()
         Button("Settings…") { DispatchQueue.main.async { SettingsWindow.show(tab: nil) } }.keyboardShortcut(",")
         Button("Quit Cool Tools") { NSApp.terminate(nil) }.keyboardShortcut("q")
@@ -243,8 +256,8 @@ enum GlobeKey {
 }
 
 
-/// The menu bar glyph: a plain winking face, outlined, and filled while caffeine keeps the Mac awake.
-/// With `text` (the CPU temperature), it's drawn after the face; orange while the Mac is under thermal pressure.
+/// The menu bar glyph: two offset rounded squares. The back one is an outline, and fills in while
+/// caffeine keeps the Mac awake. Optional `text` (CPU, RAM) is drawn after it; orange under thermal pressure.
 enum MenuBarIcon {
     static func image(awake: Bool, text: String? = nil, hot: Bool = false) -> NSImage {
         let attributes: [NSAttributedString.Key: Any] = [
@@ -255,25 +268,10 @@ enum MenuBarIcon {
         let textWidth = label.map { ceil($0.size().width) + 4 } ?? 0
         let image = NSImage(size: NSSize(width: 18 + textWidth, height: 18), flipped: false) { _ in
             (hot ? NSColor.systemOrange : NSColor.black).set()
-            let face = NSBezierPath(ovalIn: NSRect(x: 1.75, y: 1.75, width: 14.5, height: 14.5))
-            if awake { face.fill() } else { face.lineWidth = 1.5; face.stroke() }
-
-            // Features are drawn on the outline, punched out of the filled face.
-            NSGraphicsContext.current?.compositingOperation = awake ? .clear : .sourceOver
-            NSBezierPath(ovalIn: NSRect(x: 5.6, y: 9.6, width: 2.1, height: 2.1)).fill()
-            let wink = NSBezierPath()
-            wink.move(to: NSPoint(x: 10.2, y: 10.5))
-            wink.curve(to: NSPoint(x: 12.6, y: 10.5), controlPoint1: NSPoint(x: 10.8, y: 11.7), controlPoint2: NSPoint(x: 12, y: 11.7))
-            let smile = NSBezierPath()
-            smile.move(to: NSPoint(x: 5.9, y: 6.9))
-            smile.curve(to: NSPoint(x: 12.1, y: 6.9), controlPoint1: NSPoint(x: 7.2, y: 4.6), controlPoint2: NSPoint(x: 10.8, y: 4.6))
-            for path in [wink, smile] {
-                path.lineWidth = 1.4
-                path.lineCapStyle = .round
-                path.stroke()
-            }
-            NSGraphicsContext.current?.compositingOperation = .sourceOver
-            if let label {
+            let back = NSBezierPath(roundedRect: NSRect(x: 6.5, y: 6.5, width: 9.5, height: 9.5), xRadius: 3.2, yRadius: 3.2)
+            if awake { back.fill() } else { back.lineWidth = 1.5; back.stroke() }
+            NSBezierPath(roundedRect: NSRect(x: 2, y: 2, width: 9.5, height: 9.5), xRadius: 3.2, yRadius: 3.2).fill()
+        if let label {
                 let h = label.size().height
                 label.draw(at: NSPoint(x: 22, y: (18 - h) / 2))
             }
@@ -283,4 +281,17 @@ enum MenuBarIcon {
         image.isTemplate = !hot
         return image
     }
+}
+
+/// A coloured dot for menu items: non-template images keep their colour in menus.
+enum MenuDot {
+    static let orange: NSImage = {
+        let image = NSImage(size: NSSize(width: 10, height: 10), flipped: false) { rect in
+            NSColor.systemOrange.setFill()
+            NSBezierPath(ovalIn: rect.insetBy(dx: 1.5, dy: 1.5)).fill()
+            return true
+        }
+        image.isTemplate = false
+        return image
+    }()
 }

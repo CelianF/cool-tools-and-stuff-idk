@@ -156,6 +156,11 @@ final class SystemStats {
         ByteCountFormatter.string(fromByteCount: Int64(value), countStyle: .memory)
     }
 
+    /// Disks are sold and shown by Finder in decimal units (1 GB = 10⁹ bytes), unlike memory.
+    static func diskBytes(_ value: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: value, countStyle: .file)
+    }
+
     static func rate(_ value: Double) -> String {
         ByteCountFormatter.string(fromByteCount: Int64(value), countStyle: .decimal) + "/s"
     }

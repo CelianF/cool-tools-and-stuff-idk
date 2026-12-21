@@ -17,7 +17,7 @@ A tiny SwiftUI menu bar app that replaces my Karabiner-Elements setup and adds a
 
 It also does what these apps did, so they don't need to be installed:
 
-- **Hot** — CPU temperature in the menu bar (orange under thermal pressure), thermal pressure, and on
+- **Hot** — CPU temperature in the menu (the menu bar icon turns orange under thermal pressure), thermal pressure, and on
   Intel the CPU speed limit, scheduler limit and available CPUs. Settings → Monitor has a graph and
   every temperature sensor.
 - **System monitor** — CPU, GPU, memory (used, pressure, swap), network and free disk in the menu;
@@ -32,8 +32,8 @@ And a few from [Vorssaint](https://github.com/vorssaint/vorssaint-utils), rewrit
 - **Finder cut & paste** — ⌘X then ⌘V moves files (⌘V becomes Finder's own ⌥⌘V).
 - **New File** — right-click in Finder → New File → text, Markdown, RTF, HTML, JSON, CSV, Python,
   shell or Swift. A Finder Sync extension (Contents/PlugIns) asks the app to create it, then renames it.
-- **Output selector & volume mixer** — pick the output in the menu; *Volume Mixer…* sets each app
-  0–200 % through Core Audio process taps (no driver; needs System Audio Recording).
+- **Output selector & volume mixer** — pick the output in the menu; *Volume Mixer…* shows each app that plays
+  with play/pause and its own volume, 0–200 %, through Core Audio process taps (no driver; needs System Audio Recording).
 - **Notch shelf** — drag files toward the notch to park them, hover the notch to drag them back out.
 - **Copy text from screen** — ⌘⇧2, drag over anything, press C. Vision OCR, on device; needs Screen
   Recording.
