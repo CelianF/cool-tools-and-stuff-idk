@@ -140,6 +140,14 @@ enum SelfTest {
         print("finder extension:", FinderExtension.isEnabled, "group:", AppGroup.id ?? "none",
               "menu entries:", (AppGroup.defaults?.array(forKey: "newFileMenu") as? [[String: String]])?.compactMap { $0["id"] } ?? [])
         print("cpu temperature:", thermal.format(thermal.cpuTemperature), "pressure:", thermal.pressureTitle, "sensors:", thermal.sensors.count)
+        if CommandLine.arguments.count > 3, CommandLine.arguments[2] == "--ocr",
+           let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: CommandLine.arguments[3]) as CFURL, nil),
+           let image = CGImageSourceCreateImageAtIndex(src, 0, nil) {
+            for line in Reader.lines(in: image, size: NSSize(width: image.width, height: image.height)) {
+                print("ocr", line.start, Int(line.frame.minX), Int(line.frame.minY), Int(line.boxes.first!.minX), Int(line.boxes.last!.maxX), String(line.text))
+            }
+            exit(0)
+        }
         if CommandLine.arguments.count > 2 {
             let urls = CommandLine.arguments.dropFirst(2).map { URL(fileURLWithPath: $0) }
             let r = HEICConverter.convert(Array(urls), trashOriginals: false)

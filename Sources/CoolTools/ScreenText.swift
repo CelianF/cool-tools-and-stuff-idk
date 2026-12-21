@@ -2,23 +2,22 @@ import AppKit
 import ScreenCaptureKit
 import Vision
 
-/// Copy text from anything on screen. Hold ⌘ alone for a moment (or press the shortcut, ⌘⇧2 by
-/// default): the screen freezes under a dim overlay. Drag over the text, then press C (with ⌘ still
-/// down that's ⌘C) or ↩ to copy it. ⎋ cancels; letting go of ⌘ before selecting anything too.
-/// Recognition runs on the Mac (Vision, French and English). Needs the Screen Recording permission.
+/// Select and copy text from anything on screen, like selecting text in a PDF.
+/// Tap ⌘, then press and hold it (or use the shortcut, ⌘⇧2 by default): the screen freezes and all
+/// of its text is read. Over text the pointer becomes an I-beam; drag to select across lines,
+/// double-click for a word, triple-click for a line. C (⌘C with ⌘ still down) or ↩ copies; ⎋ or a
+/// click away from any text closes. Recognition runs on the Mac (Vision, French and English) and
+/// needs the Screen Recording permission.
 enum ScreenText {
     private static var overlays: [NSPanel] = []
-    private static var shots: [CGDirectDisplayID: CGImage] = [:]
     private static var starting = false
-    private static var fromHold = false
-    fileprivate static var hasSelection = false
 
     static var isActive: Bool { starting || !overlays.isEmpty }
 
     static func start(fromHold hold: Bool = false) {
         guard !isActive else { return }
         guard CGPreflightScreenCaptureAccess() else {
-            // Held ⌘ happens all the time: ask once, not on every hold.
+            // The ⌘ gesture can happen by accident: ask once, not every time.
             if hold, UserDefaults.standard.bool(forKey: "screenTextAskedPermission") { return }
             UserDefaults.standard.set(true, forKey: "screenTextAskedPermission")
             CGRequestScreenCaptureAccess()
@@ -26,82 +25,28 @@ enum ScreenText {
             return
         }
         starting = true
-        fromHold = hold
-        hasSelection = false
         Task { @MainActor in
             defer { starting = false }
-            // Shoot every screen first, so the overlay itself is never in the picture.
-            shots = [:]
+            // Shoot every screen before the overlay exists, so it never appears in the picture.
+            var shots: [(NSScreen, CGImage)] = []
             for screen in NSScreen.screens {
-                if let image = try? await SCScreenshotManager.captureImage(in: cgRect(screen.frame)) { shots[screen.displayID] = image }
+                if let image = try? await SCScreenshotManager.captureImage(in: cgRect(screen.frame)) { shots.append((screen, image)) }
             }
             guard !shots.isEmpty else {
                 HUD.show(symbol: "exclamationmark.triangle.fill", title: "Couldn't capture the screen")
                 return
             }
-            // ⌘ let go while the screen was being captured: it was just a long ⌘ press.
-            if fromHold, !CGEventSource.flagsState(.combinedSessionState).contains(.maskCommand) {
-                shots = [:]
-                return
-            }
-            show()
+            for (screen, image) in shots { show(image, on: screen) }
+            let front = overlays.first { $0.frame.contains(NSEvent.mouseLocation) } ?? overlays.first
+            front?.makeKey()
+            front?.makeFirstResponder(front?.contentView)
         }
-    }
-
-    /// ⌘ released: an overlay opened by holding it goes away if nothing was selected yet.
-    static func commandReleased() {
-        guard fromHold, !overlays.isEmpty, !hasSelection else { return }
-        close()
     }
 
     static func close() {
         overlays.forEach { $0.orderOut(nil) }
         overlays = []
-        shots = [:]
-        hasSelection = false
-        fromHold = false
         NSCursor.arrow.set()
-    }
-
-    private static func show() {
-        for screen in NSScreen.screens {
-            let panel = KeyPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-            panel.isOpaque = false
-            panel.backgroundColor = .clear
-            panel.level = .screenSaver
-            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-            panel.setFrame(screen.frame, display: false)
-            let view = SelectionView(frame: NSRect(origin: .zero, size: screen.frame.size))
-            view.screen = screen
-            panel.contentView = view
-            panel.orderFrontRegardless()
-            overlays.append(panel)
-        }
-        // Key focus goes to the overlay under the pointer.
-        let front = overlays.first { $0.frame.contains(NSEvent.mouseLocation) } ?? overlays.first
-        front?.makeKey()
-        front?.makeFirstResponder(front?.contentView)
-        NSCursor.crosshair.set()
-    }
-
-    /// The selection, in screen coordinates, cropped from the frozen shot and read with Vision.
-    fileprivate static func recognize(_ rect: NSRect, on screen: NSScreen, completion: @escaping (String) -> Void) {
-        guard let image = shots[screen.displayID] else { return completion("") }
-        let scale = CGFloat(image.width) / screen.frame.width
-        let crop = CGRect(x: (rect.minX - screen.frame.minX) * scale, y: (screen.frame.maxY - rect.maxY) * scale,
-                          width: rect.width * scale, height: rect.height * scale).integral
-        guard let cropped = image.cropping(to: crop) else { return completion("") }
-        let request = VNRecognizeTextRequest { request, _ in
-            let lines = (request.results as? [VNRecognizedTextObservation] ?? []).compactMap { $0.topCandidates(1).first?.string }
-            DispatchQueue.main.async { completion(lines.joined(separator: "\n")) }
-        }
-        request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = true
-        request.recognitionLanguages = ["fr-FR", "en-US"]
-        request.automaticallyDetectsLanguage = true
-        DispatchQueue.global(qos: .userInitiated).async {
-            try? VNImageRequestHandler(cgImage: cropped).perform([request])
-        }
     }
 
     fileprivate static func copy(_ text: String) {
@@ -112,145 +57,350 @@ enum ScreenText {
         HUD.show(symbol: "doc.on.clipboard.fill", title: "Copied \(text.count) characters")
     }
 
+    private static func show(_ image: CGImage, on screen: NSScreen) {
+        let panel = KeyPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isOpaque = true
+        panel.backgroundColor = .black
+        panel.level = .screenSaver
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        panel.setFrame(screen.frame, display: false)
+        let view = TextSelectView(frame: NSRect(origin: .zero, size: screen.frame.size), image: image)
+        panel.contentView = view
+        panel.orderFrontRegardless()
+        overlays.append(panel)
+        view.recognize()
+    }
+
     private static func cgRect(_ frame: NSRect) -> CGRect {
         let primary = NSScreen.screens.first?.frame.height ?? frame.height
         return CGRect(x: frame.minX, y: primary - frame.maxY, width: frame.width, height: frame.height)
     }
 }
 
-extension NSScreen {
-    var displayID: CGDirectDisplayID { deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID ?? 0 }
+// MARK: - Recognized text
+
+/// One recognized line, with a box per character (view coordinates, y up) for hit-testing and
+/// highlighting. Lines are kept in reading order; `start` is the line's offset in the whole text.
+struct TextLine {
+    let text: [Character]
+    let boxes: [NSRect]
+    let frame: NSRect
+    var start = 0
 }
 
-private final class SelectionView: NSView {
-    var screen: NSScreen?
-    private var start: NSPoint?
-    private var selection: NSRect?
-    private var text: String?
-    private var reading = false
+enum Reader {
+    /// Reads the whole image and returns its lines in reading order, laid out for a view of `size`.
+    static func lines(in image: CGImage, size: NSSize) -> [TextLine] {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = true
+        request.recognitionLanguages = ["fr-FR", "en-US"]
+        request.automaticallyDetectsLanguage = true
+        try? VNImageRequestHandler(cgImage: image).perform([request])
+        var lines: [TextLine] = (request.results ?? []).compactMap { observation in
+            guard let candidate = observation.topCandidates(1).first else { return nil }
+            return line(candidate, frame: rect(observation.boundingBox, size), size: size)
+        }
+        // Reading order: top to bottom by row (lines that overlap vertically share a row), then left to right.
+        lines.sort { a, b in
+            let overlap = min(a.frame.maxY, b.frame.maxY) - max(a.frame.minY, b.frame.minY)
+            if overlap > min(a.frame.height, b.frame.height) * 0.5 { return a.frame.minX < b.frame.minX }
+            return a.frame.midY > b.frame.midY
+        }
+        var offset = 0
+        for i in lines.indices {
+            lines[i].start = offset
+            offset += lines[i].text.count + 1 // + the line break
+        }
+        return lines
+    }
+
+    /// Character boxes: Vision gives exact boxes per word; characters share their word's box evenly.
+    private static func line(_ candidate: VNRecognizedText, frame: NSRect, size: NSSize) -> TextLine? {
+        let string = candidate.string
+        guard !string.isEmpty else { return nil }
+        var boxes = [NSRect](repeating: .zero, count: string.count)
+        var index = 0
+        var position = string.startIndex
+        while position < string.endIndex {
+            // A run of non-spaces (a word) or a single space.
+            let isSpace = string[position].isWhitespace
+            var end = string.index(after: position)
+            if !isSpace { while end < string.endIndex, !string[end].isWhitespace { end = string.index(after: end) } }
+            let count = string.distance(from: position, to: end)
+            var wordBox = frame
+            if let box = try? candidate.boundingBox(for: position..<end)?.boundingBox, box.width > 0 {
+                let r = rect(box, size)
+                wordBox = NSRect(x: r.minX, y: frame.minY, width: r.width, height: frame.height)
+            }
+            let width = wordBox.width / CGFloat(count)
+            for k in 0..<count {
+                boxes[index + k] = NSRect(x: wordBox.minX + width * CGFloat(k), y: frame.minY, width: width, height: frame.height)
+            }
+            index += count
+            position = end
+        }
+        // Spaces get the gap between their neighbours.
+        let chars = Array(string)
+        for i in boxes.indices where chars[i].isWhitespace {
+            let left = i > 0 ? boxes[i - 1].maxX : frame.minX
+            let right = i + 1 < boxes.count ? boxes[i + 1].minX : frame.maxX
+            boxes[i] = NSRect(x: left, y: frame.minY, width: max(right - left, 2), height: frame.height)
+        }
+        return TextLine(text: Array(string), boxes: boxes, frame: frame)
+    }
+
+    /// Vision's normalized rect (origin bottom-left) → view coordinates (also bottom-left).
+    static func rect(_ r: CGRect, _ size: NSSize) -> NSRect {
+        NSRect(x: r.minX * size.width, y: r.minY * size.height, width: r.width * size.width, height: r.height * size.height)
+    }
+}
+
+// MARK: - Overlay
+
+private final class TextSelectView: NSView {
+    private let image: CGImage
+    private var lines: [TextLine] = []
+    private var reading = true
+    /// Selected character range in the whole text (line breaks count as one character).
+    private var selection: Range<Int>?
+    private var anchor: Int?
+    private var dragged = false
+
+    init(frame: NSRect, image: CGImage) {
+        self.image = image
+        super.init(frame: frame)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
 
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var isFlipped: Bool { false }
 
-    override func draw(_ dirtyRect: NSRect) {
-        NSColor.black.withAlphaComponent(0.25).setFill()
-        bounds.fill()
-        guard let selection else {
-            hint("Drag over the text, then press C · ⎋ to cancel", at: NSPoint(x: bounds.midX, y: bounds.maxY - 90))
-            return
+    func recognize() {
+        let image = self.image, size = bounds.size
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let lines = Reader.lines(in: image, size: size)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.lines = lines
+                self.reading = false
+                self.window?.invalidateCursorRects(for: self)
+                self.needsDisplay = true
+            }
         }
-        NSColor.clear.setFill()
-        selection.fill(using: .copy)
-        NSColor.controlAccentColor.setStroke()
-        let border = NSBezierPath(rect: selection.insetBy(dx: -1, dy: -1))
-        border.lineWidth = 2
-        border.stroke()
-        let label: String
-        if reading { label = "Reading…" }
-        else if let text { label = text.isEmpty ? "No text found — drag again" : "C to copy · \(text.count) characters" }
-        else { label = "" }
-        if !label.isEmpty { hint(label, at: NSPoint(x: selection.midX, y: max(selection.minY - 30, 20))) }
     }
 
-    private func hint(_ string: String, at point: NSPoint) {
+    // MARK: Drawing
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSGraphicsContext.current?.cgContext.draw(image, in: bounds)
+        // A light veil says "frozen", and keeps the screen readable.
+        NSColor.black.withAlphaComponent(0.08).setFill()
+        bounds.fill()
+        if let selection {
+            NSColor.selectedTextBackgroundColor.withAlphaComponent(0.55).setFill()
+            for line in lines {
+                let lo = max(selection.lowerBound - line.start, 0), hi = min(selection.upperBound - line.start, line.text.count)
+                guard lo < hi else { continue }
+                let r = line.boxes[lo].union(line.boxes[hi - 1]).insetBy(dx: 0, dy: -2)
+                NSBezierPath(roundedRect: r, xRadius: 2, yRadius: 2).fill()
+            }
+        }
+        let hint: String
+        if reading { hint = "Reading the screen…" }
+        else if lines.isEmpty { hint = "No text on screen · ⎋ to close" }
+        else if let selection, !selection.isEmpty { hint = "C to copy · \(selectedText.count) characters" }
+        else { hint = "Select text like in a PDF · ⎋ to close" }
+        drawHint(hint)
+    }
+
+    private func drawHint(_ string: String) {
         let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: NSColor.white]
         let s = NSAttributedString(string: string, attributes: attrs)
         let size = s.size()
-        let box = NSRect(x: point.x - size.width / 2 - 12, y: point.y - 6, width: size.width + 24, height: size.height + 12)
-        NSColor.black.withAlphaComponent(0.7).setFill()
+        let box = NSRect(x: bounds.midX - size.width / 2 - 14, y: 40, width: size.width + 28, height: size.height + 14)
+        NSColor.black.withAlphaComponent(0.75).setFill()
         NSBezierPath(roundedRect: box, xRadius: box.height / 2, yRadius: box.height / 2).fill()
-        s.draw(at: NSPoint(x: box.minX + 12, y: box.minY + 6))
+        s.draw(at: NSPoint(x: box.minX + 14, y: box.minY + 7))
+    }
+
+    // MARK: Hit-testing
+
+    /// The text position under a point: the nearest line vertically, then the nearest character
+    /// boundary in it. Points left of a line go to its start, right of it to its end.
+    private func position(at p: NSPoint) -> Int? {
+        guard !lines.isEmpty else { return nil }
+        func distance(_ line: TextLine) -> CGFloat {
+            let dy = p.y < line.frame.minY ? line.frame.minY - p.y : p.y > line.frame.maxY ? p.y - line.frame.maxY : 0
+            let dx = p.x < line.frame.minX ? line.frame.minX - p.x : p.x > line.frame.maxX ? p.x - line.frame.maxX : 0
+            return dy * 4 + dx // rows matter more than columns
+        }
+        guard let line = lines.min(by: { distance($0) < distance($1) }) else { return nil }
+        let index = line.boxes.firstIndex { p.x < $0.midX } ?? line.text.count
+        return line.start + index
+    }
+
+    private func line(at p: NSPoint) -> TextLine? {
+        lines.first { $0.frame.insetBy(dx: -4, dy: -3).contains(p) }
+    }
+
+    private var fullText: [Character] {
+        lines.flatMap { $0.text + ["\n"] }
+    }
+
+    private var selectedText: String {
+        guard let selection else { return "" }
+        let all = fullText
+        let r = selection.clamped(to: 0..<all.count)
+        return String(all[r]).trimmingCharacters(in: .newlines)
+    }
+
+    // MARK: Mouse
+
+    override func resetCursorRects() {
+        for line in lines { addCursorRect(line.frame.insetBy(dx: -4, dy: -3), cursor: .iBeam) }
     }
 
     override func mouseDown(with event: NSEvent) {
         window?.makeKey()
         window?.makeFirstResponder(self)
-        start = convert(event.locationInWindow, from: nil)
-        ScreenText.hasSelection = true
-        selection = nil
-        text = nil
+        let p = convert(event.locationInWindow, from: nil)
+        dragged = false
+        guard !reading, let pos = position(at: p) else { return }
+        switch event.clickCount {
+        case 2: selectWord(at: pos)
+        case 3: if let line = line(at: p) ?? lines.first(where: { pos >= $0.start && pos <= $0.start + $0.text.count }) {
+                    selection = line.start..<(line.start + line.text.count)
+                }
+        default:
+            anchor = pos
+            selection = pos..<pos
+        }
         needsDisplay = true
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let start else { return }
-        let p = convert(event.locationInWindow, from: nil)
-        selection = NSRect(x: min(start.x, p.x), y: min(start.y, p.y), width: abs(p.x - start.x), height: abs(p.y - start.y))
+        guard let anchor, let pos = position(at: convert(event.locationInWindow, from: nil)) else { return }
+        dragged = true
+        selection = min(anchor, pos)..<max(anchor, pos)
         needsDisplay = true
     }
 
     override func mouseUp(with event: NSEvent) {
-        start = nil
-        guard let selection, selection.width > 4, selection.height > 4, let screen, let window else {
-            self.selection = nil
-            needsDisplay = true
-            return
-        }
-        reading = true
-        needsDisplay = true
-        let onScreen = window.convertToScreen(selection)
-        ScreenText.recognize(onScreen, on: screen) { [weak self] result in
-            guard let self, self.selection == selection else { return }
-            self.reading = false
-            self.text = result
-            self.needsDisplay = true
+        defer { anchor = nil }
+        // A plain click away from any text closes, like clicking outside a selection mode.
+        if event.clickCount == 1, !dragged, line(at: convert(event.locationInWindow, from: nil)) == nil, !reading {
+            ScreenText.close()
         }
     }
 
+    private func selectWord(at pos: Int) {
+        guard let line = lines.first(where: { pos >= $0.start && pos <= $0.start + $0.text.count }) else { return }
+        var lo = min(pos - line.start, line.text.count - 1), hi = lo
+        guard lo >= 0, !line.text[lo].isWhitespace else { return }
+        while lo > 0, !line.text[lo - 1].isWhitespace { lo -= 1 }
+        while hi < line.text.count, !line.text[hi].isWhitespace { hi += 1 }
+        selection = (line.start + lo)..<(line.start + hi)
+    }
+
+    // MARK: Keys
+
     override func keyDown(with event: NSEvent) {
-        switch (event.keyCode, event.charactersIgnoringModifiers?.lowercased()) {
-        case (53, _): ScreenText.close()                                    // ⎋
-        case (36, _), (76, _), (_, "c"): if let text, !text.isEmpty { ScreenText.copy(text) } // ↩, ⌤, C / ⌘C
-        default: super.keyDown(with: event)
+        let chars = event.charactersIgnoringModifiers?.lowercased()
+        switch event.keyCode {
+        case 53: ScreenText.close()                                          // ⎋
+        case 36, 76: copySelection()                                         // ↩ ⌤
+        default:
+            if chars == "c" { copySelection() }
+            else if chars == "a", event.modifierFlags.contains(.command) { selection = 0..<fullText.count; needsDisplay = true }
+            else { super.keyDown(with: event) }
         }
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.charactersIgnoringModifiers?.lowercased() == "c", let text, !text.isEmpty {
-            ScreenText.copy(text)
-            return true
+        switch event.charactersIgnoringModifiers?.lowercased() {
+        case "c": copySelection(); return true
+        case "a": selection = 0..<fullText.count; needsDisplay = true; return true
+        default: return super.performKeyEquivalent(with: event)
         }
-        return super.performKeyEquivalent(with: event)
     }
 
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .crosshair) }
+    private func copySelection() {
+        let text = selectedText
+        guard !text.isEmpty else { return }
+        ScreenText.copy(text)
+    }
 }
 
-/// Holding ⌘ by itself for a moment opens the screen-text overlay. Anything else while it's down
-/// (another key, another modifier, a click, a scroll) cancels, so ⌘C, ⌘-click or ⌘⇥ are untouched.
-/// Called from the key tap, which runs on the main run loop.
+// MARK: - Trigger
+
+/// Tap ⌘, then press and hold it: opens the overlay. A ⌘ tap is a short press with nothing else;
+/// the second press must follow within 0.35 s and be held 0.25 s. Any other key, modifier, click or
+/// scroll resets it, so ⌘C, ⌘-click or ⌘⇥ never trigger anything. Called from the key tap (main run loop).
 enum CommandHold {
-    private static let delay: TimeInterval = 0.6
+    private static let tapMax: TimeInterval = 0.3
+    private static let gap: TimeInterval = 0.35
+    private static let hold: TimeInterval = 0.25
+
+    private static var downAt: Date?
+    private static var tappedAt: Date?
     private static var work: DispatchWorkItem?
     private static var mouseMonitor: Any?
 
     static func flagsChanged(_ flags: CGEventFlags) {
+        guard AppSettings.shared.screenTextHoldCommand else { return }
+        installMouseMonitor()
         let modifiers: CGEventFlags = [.maskCommand, .maskShift, .maskControl, .maskAlternate, .maskSecondaryFn]
-        if flags.intersection(modifiers) == .maskCommand {
-            arm()
+        let current = flags.intersection(modifiers)
+        if current == .maskCommand {
+            // ⌘ went down alone.
+            if let tappedAt, Date.now.timeIntervalSince(tappedAt) < gap {
+                self.tappedAt = nil
+                armHold()
+            } else {
+                downAt = .now
+            }
+        } else if current.isEmpty {
+            // ⌘ released: was it a tap?
+            work?.cancel()
+            work = nil
+            if let downAt, Date.now.timeIntervalSince(downAt) < tapMax { tappedAt = .now } else { tappedAt = nil }
+            downAt = nil
         } else {
-            cancel()
-            if !flags.contains(.maskCommand) { ScreenText.commandReleased() }
+            reset()
         }
     }
 
-    static func cancel() {
+    /// Any key press while ⌘ is involved.
+    static func cancel() { if downAt != nil || tappedAt != nil || work != nil { reset() } }
+
+    private static func reset() {
+        downAt = nil
+        tappedAt = nil
         work?.cancel()
         work = nil
-        if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
-        mouseMonitor = nil
     }
 
-    private static func arm() {
-        guard AppSettings.shared.screenTextHoldCommand, work == nil, !ScreenText.isActive else { return }
+    private static func armHold() {
+        guard !ScreenText.isActive else { return }
         let w = DispatchWorkItem {
-            cancel()
+            work = nil
             ScreenText.start(fromHold: true)
         }
         work = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + hold, execute: w)
+    }
+
+    private static func installMouseMonitor() {
+        guard mouseMonitor == nil else { return }
         mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]) { _ in
             cancel()
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: w)
     }
+}
+
+extension NSScreen {
+    var displayID: CGDirectDisplayID { deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID ?? 0 }
 }
