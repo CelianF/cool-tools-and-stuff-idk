@@ -3,6 +3,7 @@ import Carbon.HIToolbox
 import Charts
 import ServiceManagement
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @Bindable private var nav = SettingsNavigation.shared
@@ -475,9 +476,10 @@ private struct HEICPane: View {
                         }
                     }
                 }
-                Text("Right-click in a Finder window → New File (text, Markdown, RTF, HTML, JSON, CSV, Python, shell, Swift), or on HEIC images → Convert to PNG.")
+                Text("Right-click in a Finder window → New File, or on HEIC images → Convert to PNG.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            NewFileSection()
             Section {
                 VStack(spacing: 8) {
                     Image(systemName: "photo.on.rectangle.angled").font(.system(size: 34, weight: .light))
@@ -574,5 +576,58 @@ private struct ShelfPane: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+private struct NewFileSection: View {
+    @Bindable private var settings = AppSettings.shared
+    @State private var custom = FinderNewFile.customTemplates
+
+    var body: some View {
+        Section {
+            ForEach(FinderNewFile.builtIn) { template in
+                Toggle(isOn: Binding(
+                    get: { settings.newFileTypes.contains(template.ext) },
+                    set: { on in
+                        if on { settings.newFileTypes = FinderNewFile.builtIn.map(\.ext).filter { settings.newFileTypes.contains($0) || $0 == template.ext } }
+                        else { settings.newFileTypes.removeAll { $0 == template.ext } }
+                    })) {
+                    Label {
+                        HStack(spacing: 6) {
+                            Text(template.name)
+                            Text(".\(template.ext)").foregroundStyle(.secondary)
+                        }
+                    } icon: {
+                        Image(nsImage: NSWorkspace.shared.icon(for: UTType(filenameExtension: template.ext) ?? .data))
+                            .resizable().frame(width: 18, height: 18)
+                    }
+                }
+            }
+            ForEach(custom, id: \.self) { url in
+                HStack {
+                    Label {
+                        Text(url.lastPathComponent)
+                    } icon: {
+                        Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 18, height: 18)
+                    }
+                    Spacer()
+                    Button("Show") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                    Button(role: .destructive) {
+                        FinderNewFile.removeCustomTemplate(url)
+                        custom = FinderNewFile.customTemplates
+                    } label: { Image(systemName: "minus.circle.fill") }
+                    .buttonStyle(.plain).foregroundStyle(.secondary)
+                }
+            }
+            Button("Add Your Own Template…") {
+                FinderNewFile.addCustomTemplates()
+                custom = FinderNewFile.customTemplates
+            }
+        } header: {
+            Text("New File menu")
+        } footer: {
+            Text("Tick the types the right-click menu offers. Your own templates can be any file (a Word or Pages document, a project starter…): New File makes a copy of it.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
     }
 }

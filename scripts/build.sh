@@ -32,9 +32,33 @@ fi
 IDENTITY="${CODESIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk -F'"' '/Apple Development/ {print $2; exit}')}"
 KEYCHAIN_ARGS=()
 [[ -n "${CODESIGN_KEYCHAIN:-}" ]] && KEYCHAIN_ARGS=(--keychain "$CODESIGN_KEYCHAIN")
-codesign --force --options runtime --timestamp --entitlements Resources/FinderExtension/FinderExtension.entitlements \
+# The app and its Finder extension share settings through the app group "<team ID>.com.celianf.cooltools",
+# taken from the signing certificate (ad-hoc builds have no team, so no group: the extension then
+# shows every built-in New File type).
+APP_ENT=Resources/CoolTools.entitlements
+EXT_ENT=Resources/FinderExtension/FinderExtension.entitlements
+TEAM=""
+if [[ -n "${IDENTITY:-}" ]]; then
+  TEAM="$(security find-certificate -c "$IDENTITY" -p ${CODESIGN_KEYCHAIN:+"$CODESIGN_KEYCHAIN"} 2>/dev/null \
+    | openssl x509 -noout -subject -nameopt multiline 2>/dev/null | awk -F' = ' '/organizationalUnitName/ {print $2; exit}')"
+fi
+if [[ -n "$TEAM" ]]; then
+  GROUP="$TEAM.com.celianf.cooltools"
+  mkdir -p build/entitlements
+  for ent in "$APP_ENT" "$EXT_ENT"; do
+    out="build/entitlements/${ent:t}"
+    cp "$ent" "$out"
+    /usr/libexec/PlistBuddy -c "Add :com.apple.security.application-groups array" -c "Add :com.apple.security.application-groups:0 string $GROUP" "$out"
+  done
+  APP_ENT="build/entitlements/${APP_ENT:t}"
+  EXT_ENT="build/entitlements/${EXT_ENT:t}"
+  for plist in "$APP/Contents/Info.plist" "$APPEX/Contents/Info.plist"; do
+    /usr/libexec/PlistBuddy -c "Add :CoolToolsAppGroup string $GROUP" "$plist"
+  done
+fi
+codesign --force --options runtime --timestamp --entitlements "$EXT_ENT" \
   "${KEYCHAIN_ARGS[@]}" --sign "${IDENTITY:--}" "$APPEX"
-codesign --force --options runtime --timestamp --entitlements Resources/CoolTools.entitlements \
+codesign --force --options runtime --timestamp --entitlements "$APP_ENT" \
   "${KEYCHAIN_ARGS[@]}" --sign "${IDENTITY:--}" "$APP"
 echo "Built $APP (signed with ${IDENTITY:-ad-hoc})"
 

@@ -59,17 +59,19 @@ enum FinderCutPaste {
 
 /// "New File" from Finder's right-click menu. The Finder extension (sandboxed, so it can't write the
 /// file itself) posts a distributed notification; Cool Tools creates the file, selects it and starts
-/// renaming it.
+/// renaming it. Which entries the menu shows is chosen in Settings → Finder and handed to the
+/// extension through the shared app group defaults.
 enum FinderNewFile {
     static let notification = Notification.Name("com.celianf.cooltools.finder")
 
-    struct Template {
+    struct Template: Identifiable {
         let name: String
         let ext: String
         let contents: String
+        var id: String { ext }
     }
 
-    static let templates: [Template] = [
+    static let builtIn: [Template] = [
         Template(name: "Text", ext: "txt", contents: ""),
         Template(name: "Markdown", ext: "md", contents: ""),
         Template(name: "Rich Text", ext: "rtf", contents: "{\\rtf1\\ansi\\deff0 {\\fonttbl {\\f0 Helvetica;}}\\f0\\fs24 }"),
@@ -81,7 +83,52 @@ enum FinderNewFile {
         Template(name: "Swift", ext: "swift", contents: ""),
     ]
 
+    /// Your own files, copied here when added in Settings; New File makes a copy of one.
+    static let customFolder: URL = {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Cool Tools/Templates", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }()
+
+    static var customTemplates: [URL] {
+        ((try? FileManager.default.contentsOfDirectory(at: customFolder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? [])
+            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+    }
+
+    static func addCustomTemplates() {
+        let panel = NSOpenPanel()
+        panel.title = "Add Templates"
+        panel.prompt = "Add"
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK else { return }
+        for url in panel.urls {
+            let dest = customFolder.appendingPathComponent(url.lastPathComponent)
+            try? FileManager.default.removeItem(at: dest)
+            try? FileManager.default.copyItem(at: url, to: dest)
+        }
+        syncMenu()
+    }
+
+    static func removeCustomTemplate(_ url: URL) {
+        try? FileManager.default.trashItem(at: url, resultingItemURL: nil)
+        syncMenu()
+    }
+
+    /// What the extension shows: [{id, title}] in order. Built-ins have their extension as id,
+    /// custom templates "custom:<file name>".
+    static func syncMenu() {
+        let enabled = AppSettings.shared.newFileTypes
+        var entries: [[String: String]] = builtIn.filter { enabled.contains($0.ext) }
+            .map { ["id": $0.ext, "title": "\($0.name) (.\($0.ext))"] }
+        entries += customTemplates.map { ["id": "custom:" + $0.lastPathComponent, "title": $0.lastPathComponent] }
+        AppGroup.defaults?.set(entries, forKey: "newFileMenu")
+    }
+
     static func listen() {
+        syncMenu()
         DistributedNotificationCenter.default().addObserver(forName: notification, object: nil, queue: .main) { note in
             // Sandboxed senders can't attach userInfo: the request is JSON in the object string.
             guard let json = note.object as? String, let data = json.data(using: .utf8),
@@ -89,8 +136,8 @@ enum FinderNewFile {
                   let action = request["action"] as? String else { return }
             switch action {
             case "newFile":
-                guard let dir = request["dir"] as? String, let ext = request["ext"] as? String else { return }
-                create(in: URL(fileURLWithPath: dir), ext: ext)
+                guard let dir = request["dir"] as? String, let id = (request["id"] ?? request["ext"]) as? String else { return }
+                create(in: URL(fileURLWithPath: dir), id: id)
             case "convertPNG":
                 let paths = request["paths"] as? [String] ?? []
                 HEICConverter.convertAndReport(paths.map { URL(fileURLWithPath: $0) })
@@ -99,16 +146,18 @@ enum FinderNewFile {
         }
     }
 
-    static func create(in dir: URL, ext: String) {
-        let template = templates.first { $0.ext == ext } ?? Template(name: "File", ext: ext, contents: "")
-        var url = dir.appendingPathComponent("untitled.\(ext)")
-        var n = 2
-        while FileManager.default.fileExists(atPath: url.path) {
-            url = dir.appendingPathComponent("untitled \(n).\(ext)")
-            n += 1
-        }
+    static func create(in dir: URL, id: String) {
+        let url: URL
         do {
-            try template.contents.write(to: url, atomically: true, encoding: .utf8)
+            if id.hasPrefix("custom:") {
+                let source = customFolder.appendingPathComponent(String(id.dropFirst(7)))
+                url = unique(in: dir, base: source.deletingPathExtension().lastPathComponent, ext: source.pathExtension)
+                try FileManager.default.copyItem(at: source, to: url)
+            } else {
+                let template = builtIn.first { $0.ext == id } ?? Template(name: "File", ext: id, contents: "")
+                url = unique(in: dir, base: "untitled", ext: template.ext)
+                try template.contents.write(to: url, atomically: true, encoding: .utf8)
+            }
         } catch {
             HUD.show(symbol: "exclamationmark.triangle.fill", title: "Can't create a file here")
             return
@@ -124,6 +173,20 @@ enum FinderNewFile {
             }
         }
     }
+
+    private static func unique(in dir: URL, base: String, ext: String) -> URL {
+        func name(_ n: Int) -> String { (n == 1 ? base : "\(base) \(n)") + (ext.isEmpty ? "" : ".\(ext)") }
+        var n = 1
+        while FileManager.default.fileExists(atPath: dir.appendingPathComponent(name(n)).path) { n += 1 }
+        return dir.appendingPathComponent(name(n))
+    }
+}
+
+/// The app group shared with the Finder extension ("<team ID>.com.celianf.cooltools"), written into
+/// both Info.plists by scripts/build.sh from the signing certificate. Nil for ad-hoc builds.
+enum AppGroup {
+    static let id = Bundle.main.object(forInfoDictionaryKey: "CoolToolsAppGroup") as? String
+    static let defaults = id.flatMap { UserDefaults(suiteName: $0) }
 }
 
 /// The Finder extension inside Contents/PlugIns, managed with `pluginkit`.

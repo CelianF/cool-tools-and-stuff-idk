@@ -156,6 +156,8 @@ final class AppSettings {
     var cornersHiddenInScreenshots: Bool { didSet { store.set(cornersHiddenInScreenshots, forKey: "cornersHiddenInScreenshots") } }
 
     var finderCutPaste: Bool { didSet { store.set(finderCutPaste, forKey: "finderCutPaste") } }
+    /// Built-in New File types shown in Finder's menu (by extension).
+    var newFileTypes: [String] { didSet { store.set(newFileTypes, forKey: "newFileTypes"); FinderNewFile.syncMenu() } }
     var shelfEnabled: Bool { didSet { store.set(shelfEnabled, forKey: "shelfEnabled") } }
     var heicTrashOriginals: Bool { didSet { store.set(heicTrashOriginals, forKey: "heicTrashOriginals") } }
     var heicRevealInFinder: Bool { didSet { store.set(heicRevealInFinder, forKey: "heicRevealInFinder") } }
@@ -203,6 +205,7 @@ final class AppSettings {
         heicTrashOriginals = store.bool(forKey: "heicTrashOriginals")
         finderCutPaste = store.bool(forKey: "finderCutPaste")
         shelfEnabled = store.bool(forKey: "shelfEnabled")
+        newFileTypes = store.stringArray(forKey: "newFileTypes") ?? FinderNewFile.builtIn.map(\.ext)
         heicRevealInFinder = store.bool(forKey: "heicRevealInFinder")
     }
 

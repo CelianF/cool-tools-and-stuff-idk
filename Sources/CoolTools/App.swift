@@ -188,7 +188,8 @@ enum SelfTest {
         print("outputs:", AudioOutputs.shared.devices.map(\.name), "current:", AudioOutputs.shared.current?.name ?? "—")
         VolumeMixer.shared.start()
         print("audio apps:", VolumeMixer.shared.apps.map { "\($0.name)\($0.playing ? " ▶︎" : "")" })
-        print("finder extension:", FinderExtension.isEnabled)
+        print("finder extension:", FinderExtension.isEnabled, "group:", AppGroup.id ?? "none",
+              "menu entries:", (AppGroup.defaults?.array(forKey: "newFileMenu") as? [[String: String]])?.compactMap { $0["id"] } ?? [])
         print("cpu temperature:", thermal.format(thermal.cpuTemperature), "pressure:", thermal.pressureTitle, "sensors:", thermal.sensors.count)
         if CommandLine.arguments.count > 2 {
             let urls = CommandLine.arguments.dropFirst(2).map { URL(fileURLWithPath: $0) }
