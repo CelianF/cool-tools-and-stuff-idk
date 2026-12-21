@@ -47,7 +47,7 @@ final class Shelf {
     static let rowHeight: CGFloat = 24
     static let visibleRows = 4
     /// The tallest the open body gets: the files, then four lines of history.
-    static let moreHeight: CGFloat = 20
+    static let moreHeight: CGFloat = 0
     static let maxBody: CGFloat = filesHeight + 6 + CGFloat(visibleRows) * rowHeight + 6 + moreHeight + 8
 
     /// Grows with what's on it: the files box if there are files, then up to four history lines.
@@ -653,22 +653,25 @@ private struct ClipList: View {
             return max(Int((below / Shelf.rowHeight).rounded(.up)), 0)
         } action: { _, n in withAnimation(.easeOut(duration: 0.15)) { hiddenBelow = n } }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // Its own strip under the list, so it never covers a line.
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if shelf.clips.count > Shelf.visibleRows {
-                HStack(spacing: 3) {
-                    Image(systemName: "chevron.down")
-                    Text("\(hiddenBelow)").monospacedDigit().contentTransition(.numericText())
+        // A strong black fade over the bottom of the list, with the count of hidden lines on it.
+        .overlay(alignment: .bottom) {
+            if hiddenBelow > 0 {
+                ZStack(alignment: .bottom) {
+                    LinearGradient(stops: [.init(color: .black.opacity(0), location: 0),
+                                           .init(color: .black.opacity(0.92), location: 0.45),
+                                           .init(color: .black, location: 1)],
+                                   startPoint: .top, endPoint: .bottom)
+                        .frame(height: 40)
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.down")
+                        Text("\(hiddenBelow) more").monospacedDigit().contentTransition(.numericText())
+                    }
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.bottom, 3)
                 }
-                .font(.system(size: 10, weight: .bold))
-                .foregroundStyle(.white.opacity(0.9))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 2)
-                .background(.white.opacity(0.16), in: .capsule)
-                .opacity(hiddenBelow > 0 ? 1 : 0)
-                .frame(maxWidth: .infinity)
-                .frame(height: Shelf.moreHeight)
                 .allowsHitTesting(false)
+                .transition(.opacity)
             }
         }
     }
