@@ -6,12 +6,15 @@ struct CoolToolsApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @Bindable private var settings = AppSettings.shared
     private var caffeine = Caffeine.shared
+    private var thermal = Thermal.shared
 
     var body: some Scene {
         MenuBarExtra(isInserted: $settings.showMenuBarIcon) {
             MenuContent()
         } label: {
-            Image(nsImage: MenuBarIcon.image(awake: caffeine.isActive))
+            Image(nsImage: MenuBarIcon.image(awake: caffeine.isActive,
+                                             text: settings.thermalInMenuBar ? thermal.format(thermal.cpuTemperature) : nil,
+                                             hot: thermal.isThrottling))
         }
     }
 }
@@ -30,6 +33,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if let front = NSWorkspace.shared.frontmostApplication { TextFocus.wakeAccessibility(of: front) }
         _ = Caffeine.shared
+        Thermal.shared.start()
+        ScreenCorners.update()
+        NSApp.servicesProvider = ServiceProvider()
+        NSUpdateDynamicServices()
         let trusted = AXIsProcessTrusted()
         KeyEngine.shared.start(prompt: !trusted)
         if !trusted || !UserDefaults.standard.bool(forKey: "launchedBefore") {
@@ -51,15 +58,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 private struct MenuContent: View {
     @Bindable private var caffeine = Caffeine.shared
-    private let settings = AppSettings.shared
+    @Bindable private var settings = AppSettings.shared
+    private let thermal = Thermal.shared
 
     var body: some View {
+        Section("Thermal") {
+            Text("CPU \(thermal.format(thermal.cpuTemperature)) · Pressure: \(thermal.pressureTitle)")
+            if let limit = thermal.speedLimit { Text("Speed limit \(limit) %") }
+            if let limit = thermal.schedulerLimit { Text("Scheduler limit \(limit) %") }
+            if let cpus = thermal.availableCPUs { Text("Available CPUs: \(cpus)") }
+        }
+        Divider()
         Toggle("Caffeinate", isOn: $caffeine.manual)
         if caffeine.isActive { Text(caffeine.manual ? "Awake (manual)" : "Awake (Caps Lock)") }
+        Toggle("Round Screen Corners", isOn: $settings.cornersEnabled)
+            .onChange(of: settings.cornersEnabled) { ScreenCorners.update() }
         Divider()
         if settings.emojiPickerEnabled {
             Button("Emoji Picker") { DispatchQueue.main.async { EmojiPicker.shared.open() } }
         }
+        Button("Convert HEIC to PNG…") { DispatchQueue.main.async { HEICConverter.chooseAndConvert() } }
         Divider()
         Button("Settings…") { DispatchQueue.main.async { SettingsWindow.show() } }.keyboardShortcut(",")
         Button("Quit Cool Tools") { NSApp.terminate(nil) }.keyboardShortcut("q")
@@ -97,10 +115,17 @@ enum SelfTest {
         for (emoji, words) in AppSettings.shared.customWords {
             for word in words { print("custom \(emoji) \(word) ->", store.search(word).prefix(8).map(\.char).joined()) }
         }
-        print("dark mode:", Appearance.isDark)
         print("lid rule installed:", Caffeine.shared.lidRuleInstalled)
         print("lid closed:", Caffeine.isLidClosed, "display asleep:", CGDisplayIsAsleep(CGMainDisplayID()) != 0)
         print("accessibility:", AXIsProcessTrusted())
+        let thermal = Thermal.shared
+        thermal.start()
+        print("cpu temperature:", thermal.format(thermal.cpuTemperature), "pressure:", thermal.pressureTitle, "sensors:", thermal.sensors.count)
+        if CommandLine.arguments.count > 2 {
+            let urls = CommandLine.arguments.dropFirst(2).map { URL(fileURLWithPath: $0) }
+            let r = HEICConverter.convert(Array(urls), trashOriginals: false)
+            print("heic converted:", r.converted.map(\.lastPathComponent), "failed:", r.failed.map(\.lastPathComponent))
+        }
         exit(0)
     }
 }
@@ -140,14 +165,21 @@ enum GlobeKey {
 
 
 /// The menu bar glyph: a plain winking face, outlined, and filled while caffeine keeps the Mac awake.
+/// With `text` (the CPU temperature), it's drawn after the face; orange while the Mac is under thermal pressure.
 enum MenuBarIcon {
-    static func image(awake: Bool) -> NSImage {
-        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
-            NSColor.black.set()
+    static func image(awake: Bool, text: String? = nil, hot: Bool = false) -> NSImage {
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .medium),
+            .foregroundColor: hot ? NSColor.systemOrange : NSColor.black,
+        ]
+        let label = text.map { NSAttributedString(string: $0, attributes: attributes) }
+        let textWidth = label.map { ceil($0.size().width) + 4 } ?? 0
+        let image = NSImage(size: NSSize(width: 18 + textWidth, height: 18), flipped: false) { _ in
+            (hot ? NSColor.systemOrange : NSColor.black).set()
             let face = NSBezierPath(ovalIn: NSRect(x: 1.75, y: 1.75, width: 14.5, height: 14.5))
             if awake { face.fill() } else { face.lineWidth = 1.5; face.stroke() }
 
-            // Features are drawn in black on the outline, punched out of the filled face.
+            // Features are drawn on the outline, punched out of the filled face.
             NSGraphicsContext.current?.compositingOperation = awake ? .clear : .sourceOver
             NSBezierPath(ovalIn: NSRect(x: 5.6, y: 9.6, width: 2.1, height: 2.1)).fill()
             let wink = NSBezierPath()
@@ -162,9 +194,14 @@ enum MenuBarIcon {
                 path.stroke()
             }
             NSGraphicsContext.current?.compositingOperation = .sourceOver
+            if let label {
+                let h = label.size().height
+                label.draw(at: NSPoint(x: 22, y: (18 - h) / 2))
+            }
             return true
         }
-        image.isTemplate = true
+        // A template follows the menu bar's light/dark tint; the orange warning has to keep its colour.
+        image.isTemplate = !hot
         return image
     }
 }

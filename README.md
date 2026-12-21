@@ -7,13 +7,22 @@ A tiny SwiftUI menu bar app that replaces my Karabiner-Elements setup and adds a
 | Key | Does |
 | --- | --- |
 | ⌘F1 / ⌘F2 | Keyboard backlight down / up |
-| ⌃F1 / ⌃F2 | Dark mode / Light mode |
 | F3 | App switcher: works like ⌘ of ⌘⇥ — tap to jump to the last app, hold + Tab to pick one |
 | F6 (tap) | Toggle Do Not Disturb |
 | F6 (hold) | Toggle Sleep Focus (or sleep / lock / caffeine — configurable) |
 | fn / 🌐 (alone, in a text field) | Liquid Glass emoji picker at the caret, English + French search |
 | fn / 🌐 double tap | Type the last emoji again |
 | Caps Lock on | Caffeinated: no idle sleep, and no sleep with the lid closed |
+
+It also does what these apps did, so they don't need to be installed:
+
+- **Hot** — CPU temperature in the menu bar (orange under thermal pressure), thermal pressure, and on
+  Intel the CPU speed limit, scheduler limit and available CPUs. Settings → Thermal has a graph and
+  every temperature sensor.
+- **Displaperture** — rounded screen corners: radius, circular or continuous shape, top and/or bottom,
+  all / built-in / external displays.
+- **HEIC → PNG** — menu bar → *Convert HEIC to PNG…*, the drop zone in Settings → HEIC, or Finder's
+  right-click → Quick Actions / Services → *Convert to PNG*. PNGs go next to the originals.
 
 Everything can be rebound or turned off in Settings. Keys that aren't bound pass straight through,
 so fn+F4 and the rest of the top row behave like stock macOS.
@@ -61,4 +70,4 @@ swift scripts/make_icon.swift         # Resources/AppIcon.icns from Assets/icon-
 ```
 
 `"/Applications/Cool Tools.app/Contents/MacOS/CoolTools" --selftest` prints what the emoji index,
-backlight and caffeine helpers see on this Mac.
+caffeine and temperature helpers see on this Mac; add HEIC paths after it to convert them.

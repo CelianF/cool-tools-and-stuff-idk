@@ -35,15 +35,13 @@ struct KeyCombo: Codable, Hashable {
 }
 
 enum HotkeyAction: String, Codable, CaseIterable, Identifiable {
-    case backlightDown, backlightUp, darkMode, lightMode, doNotDisturb, appSwitcher
+    case backlightDown, backlightUp, doNotDisturb, appSwitcher
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .backlightDown: "Keyboard brightness down"
         case .backlightUp: "Keyboard brightness up"
-        case .darkMode: "Dark mode"
-        case .lightMode: "Light mode"
         case .doNotDisturb: "Toggle Do Not Disturb"
         case .appSwitcher: "App switcher (⌘⇥)"
         }
@@ -53,8 +51,6 @@ enum HotkeyAction: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .backlightDown: "light.min"
         case .backlightUp: "light.max"
-        case .darkMode: "moon.fill"
-        case .lightMode: "sun.max.fill"
         case .doNotDisturb: "moon.zzz.fill"
         case .appSwitcher: "square.on.square"
         }
@@ -92,8 +88,6 @@ struct Hotkey: Codable, Identifiable, Hashable {
     static let defaults: [Hotkey] = [
         Hotkey(action: .backlightDown, combo: KeyCombo(keyCode: KeyNames.f1, modifiers: .command)),
         Hotkey(action: .backlightUp, combo: KeyCombo(keyCode: KeyNames.f2, modifiers: .command)),
-        Hotkey(action: .darkMode, combo: KeyCombo(keyCode: KeyNames.f1, modifiers: .control)),
-        Hotkey(action: .lightMode, combo: KeyCombo(keyCode: KeyNames.f2, modifiers: .control)),
         Hotkey(action: .doNotDisturb, combo: KeyCombo(keyCode: KeyNames.f6, modifiers: []), hold: .sleepFocus),
         Hotkey(action: .appSwitcher, combo: KeyCombo(keyCode: KeyNames.f3, modifiers: [])),
     ]
@@ -136,18 +130,36 @@ final class AppSettings {
     var caffeineLidClosed: Bool { didSet { store.set(caffeineLidClosed, forKey: "caffeineLidClosed") } }
     var caffeineBatteryFloor: Int { didSet { store.set(caffeineBatteryFloor, forKey: "caffeineBatteryFloor") } }
 
+    var thermalInMenuBar: Bool { didSet { store.set(thermalInMenuBar, forKey: "thermalInMenuBar") } }
+    var thermalFahrenheit: Bool { didSet { store.set(thermalFahrenheit, forKey: "thermalFahrenheit") } }
+    var thermalInterval: Double { didSet { store.set(thermalInterval, forKey: "thermalInterval") } }
+    var thermalAlert: Bool { didSet { store.set(thermalAlert, forKey: "thermalAlert") } }
+
+    var cornersEnabled: Bool { didSet { store.set(cornersEnabled, forKey: "cornersEnabled") } }
+    var cornerRadius: Double { didSet { store.set(cornerRadius, forKey: "cornerRadius") } }
+    var cornerContinuous: Bool { didSet { store.set(cornerContinuous, forKey: "cornerContinuous") } }
+    var cornersTop: Bool { didSet { store.set(cornersTop, forKey: "cornersTop") } }
+    var cornersBottom: Bool { didSet { store.set(cornersBottom, forKey: "cornersBottom") } }
+    var cornerDisplays: CornerDisplays { didSet { store.set(cornerDisplays.rawValue, forKey: "cornerDisplays") } }
+    var cornersHiddenInScreenshots: Bool { didSet { store.set(cornersHiddenInScreenshots, forKey: "cornersHiddenInScreenshots") } }
+
+    var heicTrashOriginals: Bool { didSet { store.set(heicTrashOriginals, forKey: "heicTrashOriginals") } }
+    var heicRevealInFinder: Bool { didSet { store.set(heicRevealInFinder, forKey: "heicRevealInFinder") } }
+
     private init() {
         store.register(defaults: [
             "holdDuration": 0.5, "showHUD": true, "showMenuBarIcon": true,
             "emojiPickerEnabled": true, "emojiLanguage": EmojiLanguage.auto.rawValue, "skinTone": 0,
             "capsLockCaffeine": true, "caffeineKeepsDisplayOn": false, "caffeineLidDisplayOff": true, "caffeineLidClosed": true,
             "caffeineBatteryFloor": 15,
+            "thermalInMenuBar": true, "thermalFahrenheit": false, "thermalInterval": 2.0, "thermalAlert": true,
+            "cornersEnabled": true, "cornerRadius": 10.0, "cornerContinuous": true, "cornersTop": true, "cornersBottom": true,
+            "cornerDisplays": CornerDisplays.all.rawValue, "cornersHiddenInScreenshots": true,
+            "heicTrashOriginals": false, "heicRevealInFinder": true,
         ])
-        var hotkeys = (store.data(forKey: "hotkeys")).flatMap { try? JSONDecoder().decode([Hotkey].self, from: $0) } ?? []
-        if hotkeys.count != Hotkey.defaults.count { hotkeys = Hotkey.defaults }
-        self.hotkeys = hotkeys.sorted { a, b in
-            HotkeyAction.allCases.firstIndex(of: a.action)! < HotkeyAction.allCases.firstIndex(of: b.action)!
-        }
+        // Keep the user's bindings across versions: drop actions that no longer exist, add new ones with their defaults.
+        let saved = Self.decodeHotkeys(store.data(forKey: "hotkeys"))
+        hotkeys = Hotkey.defaults.map { d in saved.first { $0.action == d.action } ?? d }
         holdDuration = store.double(forKey: "holdDuration")
         showHUD = store.bool(forKey: "showHUD")
         showMenuBarIcon = store.bool(forKey: "showMenuBarIcon")
@@ -161,9 +173,31 @@ final class AppSettings {
         caffeineLidDisplayOff = store.bool(forKey: "caffeineLidDisplayOff")
         caffeineLidClosed = store.bool(forKey: "caffeineLidClosed")
         caffeineBatteryFloor = store.integer(forKey: "caffeineBatteryFloor")
+        thermalInMenuBar = store.bool(forKey: "thermalInMenuBar")
+        thermalFahrenheit = store.bool(forKey: "thermalFahrenheit")
+        thermalInterval = store.double(forKey: "thermalInterval")
+        thermalAlert = store.bool(forKey: "thermalAlert")
+        cornersEnabled = store.bool(forKey: "cornersEnabled")
+        cornerRadius = store.double(forKey: "cornerRadius")
+        cornerContinuous = store.bool(forKey: "cornerContinuous")
+        cornersTop = store.bool(forKey: "cornersTop")
+        cornersBottom = store.bool(forKey: "cornersBottom")
+        cornerDisplays = CornerDisplays(rawValue: store.string(forKey: "cornerDisplays") ?? "") ?? .all
+        cornersHiddenInScreenshots = store.bool(forKey: "cornersHiddenInScreenshots")
+        heicTrashOriginals = store.bool(forKey: "heicTrashOriginals")
+        heicRevealInFinder = store.bool(forKey: "heicRevealInFinder")
     }
 
     func resetHotkeys() { hotkeys = Hotkey.defaults }
+
+    private static func decodeHotkeys(_ data: Data?) -> [Hotkey] {
+        guard let data, let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
+        return list.compactMap { item in
+            guard let raw = item["action"] as? String, HotkeyAction(rawValue: raw) != nil,
+                  let one = try? JSONSerialization.data(withJSONObject: item) else { return nil }
+            return try? JSONDecoder().decode(Hotkey.self, from: one)
+        }
+    }
 
     func addWords(_ words: [String], to emoji: String) {
         let cleaned = words.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }

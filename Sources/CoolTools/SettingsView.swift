@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import Charts
 import ServiceManagement
 import SwiftUI
 
@@ -10,6 +11,9 @@ struct SettingsView: View {
             Tab("Shortcuts", systemImage: "keyboard") { ShortcutsPane() }
             Tab("Emoji", systemImage: "face.smiling") { EmojiPane() }
             Tab("Caffeine", systemImage: "cup.and.saucer") { CaffeinePane() }
+            Tab("Thermal", systemImage: "thermometer.medium") { ThermalPane() }
+            Tab("Corners", systemImage: "square.dashed") { CornersPane() }
+            Tab("HEIC", systemImage: "photo.on.rectangle.angled") { HEICPane() }
         }
         .frame(width: 560, height: 520)
     }
@@ -307,6 +311,145 @@ private struct CaffeinePane: View {
             } footer: {
                 Text("A closed MacBook that never sleeps can get hot in a bag — this is the safety net.")
                     .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+// MARK: - Thermal
+
+private struct ThermalPane: View {
+    @Bindable private var settings = AppSettings.shared
+    private let thermal = Thermal.shared
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("CPU") {
+                    Text(thermal.format(thermal.cpuTemperature)).monospacedDigit()
+                        .foregroundStyle(thermal.isThrottling ? .orange : .primary)
+                }
+                LabeledContent("Thermal pressure") {
+                    Text(thermal.pressureTitle).foregroundStyle(thermal.pressure == .nominal ? .primary : Color.orange)
+                }
+                if let limit = thermal.speedLimit { LabeledContent("CPU speed limit", value: "\(limit) %") }
+                if let limit = thermal.schedulerLimit { LabeledContent("Scheduler limit", value: "\(limit) %") }
+                if let cpus = thermal.availableCPUs { LabeledContent("Available CPUs", value: "\(cpus)") }
+                if thermal.history.count > 1 {
+                    Chart(thermal.history) { sample in
+                        LineMark(x: .value("Time", sample.date), y: .value("°C", sample.celsius))
+                            .interpolationMethod(.monotone)
+                            .foregroundStyle(thermal.isThrottling ? Color.orange : Color.accentColor)
+                    }
+                    .chartYScale(domain: .automatic(includesZero: false))
+                    .chartXAxis(.hidden)
+                    .frame(height: 110)
+                }
+            } footer: {
+                Text("Like Hot: the text in the menu bar turns orange as soon as macOS reports thermal pressure (or, on Intel, limits the CPU speed under 60 %).")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Options") {
+                Toggle("Show the CPU temperature in the menu bar", isOn: $settings.thermalInMenuBar)
+                Toggle("Alert when thermal pressure gets serious", isOn: $settings.thermalAlert)
+                Picker("Unit", selection: $settings.thermalFahrenheit) {
+                    Text("°C").tag(false)
+                    Text("°F").tag(true)
+                }
+                .pickerStyle(.segmented)
+                Picker("Refresh every", selection: $settings.thermalInterval) {
+                    ForEach([1.0, 2, 5, 10], id: \.self) { Text("\(Int($0)) s").tag($0) }
+                }
+                .onChange(of: settings.thermalInterval) { thermal.restartTimer() }
+            }
+            Section("All sensors") {
+                if thermal.sensors.isEmpty {
+                    Text("No temperature sensors found on this Mac.").foregroundStyle(.secondary)
+                }
+                ForEach(thermal.sensors) { sensor in
+                    LabeledContent(sensor.name, value: thermal.format(sensor.celsius)).monospacedDigit()
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+// MARK: - Corners
+
+private struct CornersPane: View {
+    @Bindable private var settings = AppSettings.shared
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Round the screen corners", isOn: $settings.cornersEnabled)
+                LabeledContent("Radius") {
+                    HStack {
+                        Slider(value: $settings.cornerRadius, in: 2...40, step: 1)
+                        Text("\(Int(settings.cornerRadius)) pt").monospacedDigit().frame(width: 44)
+                    }
+                }
+                Picker("Shape", selection: $settings.cornerContinuous) {
+                    Text("Circular").tag(false)
+                    Text("Continuous").tag(true)
+                }
+                .pickerStyle(.segmented)
+            } footer: {
+                Text("Like Displaperture: small click-through masks at each corner, above the menu bar and full-screen apps.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Where") {
+                Toggle("Top corners", isOn: $settings.cornersTop)
+                Toggle("Bottom corners", isOn: $settings.cornersBottom)
+                Picker("Displays", selection: $settings.cornerDisplays) {
+                    ForEach(CornerDisplays.allCases) { Text($0.title).tag($0) }
+                }
+                Toggle("Leave them out of screenshots", isOn: $settings.cornersHiddenInScreenshots)
+            }
+        }
+        .formStyle(.grouped)
+        .onChange(of: settings.cornersEnabled) { ScreenCorners.update() }
+        .onChange(of: settings.cornerRadius) { ScreenCorners.update() }
+        .onChange(of: settings.cornerContinuous) { ScreenCorners.update() }
+        .onChange(of: settings.cornersTop) { ScreenCorners.update() }
+        .onChange(of: settings.cornersBottom) { ScreenCorners.update() }
+        .onChange(of: settings.cornerDisplays) { ScreenCorners.update() }
+        .onChange(of: settings.cornersHiddenInScreenshots) { ScreenCorners.update() }
+    }
+}
+
+// MARK: - HEIC
+
+private struct HEICPane: View {
+    @Bindable private var settings = AppSettings.shared
+    @State private var targeted = false
+
+    var body: some View {
+        Form {
+            Section {
+                VStack(spacing: 8) {
+                    Image(systemName: "photo.on.rectangle.angled").font(.system(size: 34, weight: .light))
+                    Text("Drop HEIC images or folders here").font(.headline)
+                    Text("The PNGs are saved next to the originals.").font(.caption).foregroundStyle(.secondary)
+                    Button("Choose Files…") { HEICConverter.chooseAndConvert() }
+                }
+                .frame(maxWidth: .infinity, minHeight: 170)
+                .background(targeted ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.04), in: .rect(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [6]))
+                    .foregroundStyle(targeted ? Color.accentColor : .secondary.opacity(0.5)))
+                .dropDestination(for: URL.self) { urls, _ in
+                    HEICConverter.convertAndReport(urls)
+                    return true
+                } isTargeted: { targeted = $0 }
+            } footer: {
+                Text("Also in Finder: select HEIC files or a folder, right-click → Quick Actions or Services → Convert to PNG. Orientation, colour profile, full resolution and metadata are kept.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Options") {
+                Toggle("Move the originals to the Trash", isOn: $settings.heicTrashOriginals)
+                Toggle("Show the PNGs in Finder when done", isOn: $settings.heicRevealInFinder)
             }
         }
         .formStyle(.grouped)

@@ -5,8 +5,6 @@ enum Actions {
         switch action {
         case .backlightDown: KeyboardBacklight.step(by: -1)
         case .backlightUp: KeyboardBacklight.step(by: 1)
-        case .darkMode: Appearance.set(dark: true)
-        case .lightMode: Appearance.set(dark: false)
         case .doNotDisturb: DoNotDisturb.toggle()
         case .appSwitcher: AppSwitcher.begin(); AppSwitcher.end() // handled as press/release by KeyEngine
         }
@@ -71,35 +69,6 @@ enum AppSwitcher {
         e.flags = flags
         e.setIntegerValueField(.eventSourceUserData, value: KeyEngine.syntheticMarker)
         e.post(tap: .cghidEventTap)
-    }
-}
-
-// MARK: - Appearance
-
-enum Appearance {
-    private typealias SetTheme = @convention(c) (Bool) -> Void
-    private static let setTheme: SetTheme? = {
-        guard let handle = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_NOW),
-              let sym = dlsym(handle, "SLSSetAppearanceThemeLegacy") else { return nil }
-        return unsafeBitCast(sym, to: SetTheme.self)
-    }()
-
-    static var isDark: Bool {
-        CFPreferencesAppSynchronize(kCFPreferencesAnyApplication)
-        let style = CFPreferencesCopyAppValue("AppleInterfaceStyle" as CFString, kCFPreferencesAnyApplication) as? String
-        return style == "Dark"
-    }
-
-    static func set(dark: Bool) {
-        HUD.show(symbol: dark ? "moon.fill" : "sun.max.fill", title: dark ? "Dark Mode" : "Light Mode")
-        guard isDark != dark else { return }
-        setTheme?(dark)
-        // Fall back to System Events if the private call is gone or didn't stick.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-            guard isDark != dark else { return }
-            let script = "tell application \"System Events\" to tell appearance preferences to set dark mode to \(dark)"
-            DispatchQueue.global().async { NSAppleScript(source: script)?.executeAndReturnError(nil) }
-        }
     }
 }
 
