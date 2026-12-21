@@ -47,13 +47,15 @@ final class Shelf {
     static let rowHeight: CGFloat = 24
     static let visibleRows = 4
     /// The tallest the open body gets: the files, then four lines of history.
-    static let maxBody: CGFloat = filesHeight + 6 + CGFloat(visibleRows) * rowHeight + 14
+    static let moreHeight: CGFloat = 14
+    static let maxBody: CGFloat = filesHeight + 6 + CGFloat(visibleRows) * rowHeight + 6 + moreHeight + 8
 
     /// Grows with what's on it: the files box if there are files, then up to four history lines.
     var openBody: CGFloat {
         let files: CGFloat = items.isEmpty && !clips.isEmpty ? 0 : Self.filesHeight
         let rows = min(clips.count, Self.visibleRows)
         let list: CGFloat = rows == 0 ? 0 : CGFloat(rows) * Self.rowHeight + 6
+            + (clips.count > Self.visibleRows ? Self.moreHeight : 0)
         return files + (files > 0 && list > 0 ? 6 : 0) + list + 8
     }
     /// How far the closed shelf's icon and count stick out on each side of the notch.
@@ -584,7 +586,8 @@ private struct ShelfView: View {
             }
             if !shelf.clips.isEmpty {
                 ClipList()
-                    .frame(height: CGFloat(min(shelf.clips.count, Shelf.visibleRows)) * Shelf.rowHeight + 6)
+                    .frame(height: CGFloat(min(shelf.clips.count, Shelf.visibleRows)) * Shelf.rowHeight + 6
+                        + (shelf.clips.count > Shelf.visibleRows ? Shelf.moreHeight : 0))
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
@@ -627,7 +630,8 @@ private struct Block: View {
 /// The pasted history: one line each, newest first, Copy and Delete at the end of the line.
 private struct ClipList: View {
     private let shelf = Shelf.shared
-    @State private var moreBelow = false
+    /// Lines hidden below the visible ones.
+    @State private var hiddenBelow = 0
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
@@ -638,11 +642,25 @@ private struct ClipList: View {
             }
             .padding(.vertical, 3)
         }
-        .onScrollGeometryChange(for: Bool.self) { g in
-            g.contentOffset.y + g.containerSize.height < g.contentSize.height - 2
-        } action: { _, more in withAnimation(.easeOut(duration: 0.15)) { moreBelow = more } }
-        .overlay(alignment: .bottom) { if moreBelow { MoreHint(edge: .bottom) } }
+        .onScrollGeometryChange(for: Int.self) { g in
+            let below = g.contentSize.height - g.contentOffset.y - g.containerSize.height
+            return max(Int((below / Shelf.rowHeight).rounded(.up)), 0)
+        } action: { _, n in withAnimation(.easeOut(duration: 0.15)) { hiddenBelow = n } }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Its own strip under the list, so it never covers a line.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if shelf.clips.count > Shelf.visibleRows {
+                HStack(spacing: 3) {
+                    Image(systemName: "chevron.down")
+                    Text("\(hiddenBelow)").monospacedDigit().contentTransition(.numericText())
+                }
+                .font(.system(size: 8.5, weight: .bold))
+                .foregroundStyle(.white.opacity(hiddenBelow > 0 ? 0.5 : 0))
+                .frame(maxWidth: .infinity)
+                .frame(height: Shelf.moreHeight)
+                .allowsHitTesting(false)
+            }
+        }
     }
 }
 
