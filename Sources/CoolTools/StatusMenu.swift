@@ -14,6 +14,9 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private var settings: AppSettings { .shared }
 
     func install() {
+        // macOS adds its own symbols to menu items it recognises (a gear on "Settings…"…).
+        // This app's menu has none: turn that off for Cool Tools only.
+        UserDefaults.standard.set(false, forKey: "NSMenuEnableActionImages")
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         menu.delegate = self
         menu.autoenablesItems = false
@@ -135,8 +138,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     }
 }
 
-/// A mixer row inside the menu, laid out like the system's Sound menu: icon, name and state,
-/// play/pause, then the app's volume slider. Looks the app up by bundle ID so it follows live state.
+/// A mixer row inside the menu, on one line: the app's icon, its volume slider (0–200 %, the
+/// middle is 100 %) and play/pause. Looks the app up by bundle ID so it follows live state.
 private struct MenuMixerRow: View {
     let bundleID: String
     private let mixer = VolumeMixer.shared
@@ -144,33 +147,27 @@ private struct MenuMixerRow: View {
     var body: some View {
         if let app = mixer.apps.first(where: { $0.bundleID == bundleID }) {
             let volume = mixer.volume(of: app)
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    if let icon = app.icon { Image(nsImage: icon).resizable().frame(width: 20, height: 20) }
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(app.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
-                        Text(app.playing ? "Playing" : "Paused").font(.system(size: 11)).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button { mixer.togglePlayback(of: app) } label: {
-                        Image(systemName: app.playing ? "pause.fill" : "play.fill")
-                            .font(.system(size: 12, weight: .semibold))
-                            .frame(width: 26, height: 26)
-                            .background(.primary.opacity(0.1), in: .circle)
-                            .contentShape(.circle)
-                    }
-                    .buttonStyle(.plain)
+            HStack(spacing: 10) {
+                Group {
+                    if let icon = app.icon { Image(nsImage: icon).resizable() } else { Image(systemName: "app") }
                 }
-                HStack(spacing: 6) {
-                    Slider(value: Binding(get: { Double(volume) }, set: { mixer.setVolume(Float($0), for: app) }), in: 0...2)
-                        .controlSize(.small)
-                    Text(SystemStats.percent(Double(volume)))
-                        .font(.system(size: 11)).monospacedDigit().frame(width: 38, alignment: .trailing)
-                        .foregroundStyle(volume > 1 ? Color.orange : .secondary)
+                .frame(width: 22, height: 22)
+                .help(app.name)
+                Slider(value: Binding(get: { Double(volume) }, set: { mixer.setVolume(Float($0), for: app) }), in: 0...2)
+                    .controlSize(.small)
+                    .tint(volume > 1 ? .orange : nil)
+                    .help("\(app.name): \(SystemStats.percent(Double(volume)))")
+                Button { mixer.togglePlayback(of: app) } label: {
+                    Image(systemName: app.playing ? "pause.fill" : "play.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .frame(width: 24, height: 24)
+                        .background(.primary.opacity(0.1), in: .circle)
+                        .contentShape(.circle)
                 }
+                .buttonStyle(.plain)
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 5)
+            .padding(.vertical, 4)
         }
     }
 }
