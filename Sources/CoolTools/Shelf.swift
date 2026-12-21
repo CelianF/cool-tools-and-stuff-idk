@@ -88,6 +88,15 @@ final class Shelf {
         if let local = NSEvent.addLocalMonitorForEvents(matching: events, handler: { [weak self] in self?.track($0); return $0 }) {
             monitors.append(local)
         }
+        // The files scroll sideways only: an up/down swipe over them would scroll them too
+        // (macOS turns it into a sideways scroll), so it's dropped there.
+        if let scroll = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel, handler: { [weak self] event in
+            guard let self, self.isOpen, !self.items.isEmpty, self.filesRect.contains(NSEvent.mouseLocation),
+                  abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX) else { return event }
+            return nil
+        }) {
+            monitors.append(scroll)
+        }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             self?.panel?.setFrame(self?.panelFrame ?? .zero, display: true)
         }
@@ -260,6 +269,12 @@ final class Shelf {
         let n = notch
         let height = n.height + openBody
         return NSRect(x: n.midX - Self.openWidth / 2, y: n.maxY - height, width: Self.openWidth, height: height)
+    }
+
+    /// The files box (the top of the open shelf), in screen coordinates.
+    private var filesRect: NSRect {
+        let r = openRect
+        return NSRect(x: r.minX, y: notch.minY - Self.filesHeight, width: r.width, height: Self.filesHeight)
     }
 
     private var closedRect: NSRect { notch.insetBy(dx: isEmpty ? 0 : -Self.earWidth, dy: 0) }
@@ -575,7 +590,7 @@ private struct ShelfView: View {
             }
             if shelf.isOpen {
                 header
-                    .frame(width: Shelf.openWidth - 8, height: notch.height)
+                    .frame(height: notch.height)
                     .transition(.opacity.animation(.easeOut(duration: 0.15)))
             }
         }
@@ -589,53 +604,55 @@ private struct ShelfView: View {
         .environment(\.colorScheme, .dark)
     }
 
-    /// Open: the files count on the left of the notch, the pasted-text count on the right. Click
-    /// one and a Clear pill comes out next to it.
+    /// Open: the files count centred in the black left of the notch, the pasted-text count right
+    /// of it. Click one and it turns into a Clear pill for that side (back after a few seconds).
     private var header: some View {
-        HStack(spacing: 0) {
-            counter(.files, symbol: "tray.full.fill", count: shelf.items.count)
-            Spacer(minLength: notch.width + 8)
-            counter(.clips, symbol: "text.alignleft", count: shelf.clips.count)
+        let side = (Shelf.openWidth + 24 - notch.width) / 2
+        return HStack(spacing: 0) {
+            counter(.files, symbol: "tray.full.fill", count: shelf.items.count).frame(width: side)
+            Color.clear.frame(width: notch.width)
+            counter(.clips, symbol: "text.alignleft", count: shelf.clips.count).frame(width: side)
         }
-        .padding(.horizontal, 12)
         .foregroundStyle(.white.opacity(0.85))
     }
 
     @ViewBuilder private func counter(_ kind: Shelf.Kind, symbol: String, count: Int) -> some View {
-        let armed = arming == kind
-        let pill = Button {
-            withAnimation(.snappy) { arming = nil }
-            shelf.clear(kind)
-        } label: {
-            Text("Clear")
-                .font(.system(size: 10, weight: .bold))
-                .foregroundStyle(.black)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(.white.opacity(0.9), in: .capsule)
-                .contentShape(.capsule)
-        }
-        .buttonStyle(.plain)
-        .transition(.scale(scale: 0.5, anchor: kind == .files ? .leading : .trailing).combined(with: .opacity))
-        HStack(spacing: 6) {
-            if armed, kind == .clips { pill }
+        if arming == kind {
             Button {
-                withAnimation(.snappy) { arming = armed ? nil : kind }
+                withAnimation(.snappy) { arming = nil }
+                shelf.clear(kind)
+            } label: {
+                Text("Clear")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 3)
+                    .background(.white.opacity(0.92), in: .capsule)
+                    .contentShape(.capsule)
+            }
+            .buttonStyle(.plain)
+            .transition(.scale(scale: 0.6).combined(with: .opacity))
+        } else {
+            Button {
+                withAnimation(.snappy) { arming = kind }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                    if arming == kind { withAnimation(.snappy) { arming = nil } }
+                }
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: symbol).font(.system(size: 11, weight: .semibold))
                     Text("\(count)").font(.system(size: 11, weight: .bold, design: .rounded)).monospacedDigit()
                 }
-                .padding(.horizontal, 4)
+                .padding(.horizontal, 6)
                 .frame(height: 22)
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .help(kind == .files ? "Files on the shelf" : "Pasted text and images")
-            if armed, kind == .files { pill }
+            .help(kind == .files ? "Files on the shelf · click to clear" : "Pasted text and images · click to clear")
+            .opacity(count == 0 ? 0.35 : 1)
+            .disabled(count == 0)
+            .transition(.scale(scale: 0.6).combined(with: .opacity))
         }
-        .opacity(count == 0 ? 0.35 : 1)
-        .disabled(count == 0)
     }
 
     /// Closed: a tray on the left of the notch, the item count on the right.
