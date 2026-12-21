@@ -1,6 +1,7 @@
 import AppKit
 import CryptoKit
 import LocalAuthentication
+import QuickLookThumbnailing
 import Observation
 import SwiftUI
 import UniformTypeIdentifiers
@@ -39,6 +40,7 @@ final class Shelf {
     @ObservationIgnored fileprivate var pinned = false
     /// Set by a ⌘V: the pointer is already on the notch, but the shelf waits for it to leave and come back.
     @ObservationIgnored private var holdClosed = false
+    @ObservationIgnored private var closeAt = Date.distantFuture
 
     static let openWidth: CGFloat = 400
     static let filesHeight: CGFloat = 74
@@ -276,13 +278,46 @@ final class Shelf {
             if !isEmpty, onNotch, !holdClosed {
                 open()
             } else if isOpen, !openRect.insetBy(dx: -8, dy: -8).contains(location) {
-                // Pointer gone: close shortly (not on a slip of the mouse past the edge).
-                if closeWork?.isCancelled ?? true { scheduleClose(after: 0.25) }
+                // Pointer gone: the farther it went, the sooner the shelf goes. Just past the edge
+                // it waits 0.7 s; 160 pt away or more, it closes at once.
+                let distance = Self.distance(from: location, to: openRect)
+                if distance >= 160 {
+                    closeWork?.cancel()
+                    close()
+                } else {
+                    let delay = 0.7 * (1 - distance / 160)
+                    if closeWork?.isCancelled ?? true || Date.now.addingTimeInterval(delay) < closeAt {
+                        closeAt = .now.addingTimeInterval(delay)
+                        scheduleClose(after: delay)
+                    }
+                }
             } else {
                 closeWork?.cancel()
                 closeWork = nil
             }
         }
+    }
+
+    private static func distance(from p: NSPoint, to r: NSRect) -> CGFloat {
+        let dx = max(r.minX - p.x, 0, p.x - r.maxX), dy = max(r.minY - p.y, 0, p.y - r.maxY)
+        return (dx * dx + dy * dy).squareRoot()
+    }
+
+    /// ⎋ while the shelf is open shrinks it back (it then waits for the pointer to leave and return).
+    func handleEscape(_ key: UInt16, _ mods: KeyCombo.Modifiers) -> Bool {
+        guard isOpen, key == 53, mods.isEmpty else { return false }
+        DispatchQueue.main.async {
+            self.holdClosed = true
+            self.targeted = false
+            self.closeWork?.cancel()
+            self.close()
+        }
+        return true
+    }
+
+    /// Whether a screen point is on the shelf (open, or the notch).
+    fileprivate func covers(_ point: NSPoint) -> Bool {
+        notch.insetBy(dx: -Self.earWidth - 6, dy: -4).contains(point) || openRect.insetBy(dx: -8, dy: -8).contains(point)
     }
 
     /// A drag that started on the shelf is over.
@@ -556,6 +591,8 @@ private struct ShelfView: View {
         .padding(.horizontal, 4)
     }
 
+    @State private var moreRight = false
+
     private var filesBlock: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 4) {
@@ -567,8 +604,13 @@ private struct ShelfView: View {
             .padding(.vertical, 4) // room for the hover buttons
             .frame(maxHeight: .infinity)
         }
+        .onScrollGeometryChange(for: Bool.self) { g in
+            g.contentOffset.x + g.containerSize.width < g.contentSize.width - 2
+        } action: { _, more in withAnimation(.easeOut(duration: 0.15)) { moreRight = more } }
+        .overlay(alignment: .trailing) { if moreRight { MoreHint(edge: .trailing) } }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Block())
+        .clipShape(.rect(cornerRadius: 12))
         .overlay {
             if shelf.targeted {
                 RoundedRectangle(cornerRadius: 12).strokeBorder(Color.white.opacity(0.4), style: StrokeStyle(lineWidth: 1.5, dash: [5]))
@@ -585,6 +627,7 @@ private struct Block: View {
 /// The pasted history: one line each, newest first, Copy and Delete at the end of the line.
 private struct ClipList: View {
     private let shelf = Shelf.shared
+    @State private var moreBelow = false
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
@@ -595,7 +638,36 @@ private struct ClipList: View {
             }
             .padding(.vertical, 3)
         }
+        .onScrollGeometryChange(for: Bool.self) { g in
+            g.contentOffset.y + g.containerSize.height < g.contentSize.height - 2
+        } action: { _, more in withAnimation(.easeOut(duration: 0.15)) { moreBelow = more } }
+        .overlay(alignment: .bottom) { if moreBelow { MoreHint(edge: .bottom) } }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// A fade and a chevron on the edge where more is hidden; the chevron ignores the mouse.
+private struct MoreHint: View {
+    let edge: Edge
+
+    var body: some View {
+        let horizontal = edge == .trailing
+        ZStack(alignment: horizontal ? .trailing : .bottom) {
+            LinearGradient(colors: [.black.opacity(0), .black.opacity(0.9)],
+                           startPoint: horizontal ? .leading : .top, endPoint: horizontal ? .trailing : .bottom)
+                .frame(width: horizontal ? 36 : nil, height: horizontal ? nil : 18)
+            HStack(spacing: 3) {
+                Image(systemName: horizontal ? "chevron.right" : "chevron.down")
+                Text("\(horizontal ? Shelf.shared.items.count : Shelf.shared.clips.count)")
+                    .monospacedDigit()
+            }
+            .font(.system(size: 8.5, weight: .bold))
+            .foregroundStyle(.white.opacity(0.6))
+            .padding(horizontal ? .trailing : .bottom, 3)
+        }
+        .frame(maxWidth: horizontal ? nil : .infinity, maxHeight: horizontal ? .infinity : nil)
+        .allowsHitTesting(false)
+        .transition(.opacity)
     }
 }
 
@@ -697,10 +769,14 @@ private struct FileCard: View {
     let url: URL
     @State private var hovering = false
 
+    @State private var thumbnail: NSImage?
+
     var body: some View {
         VStack(spacing: 4) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
-                .resizable().frame(width: 34, height: 34)
+            Image(nsImage: thumbnail ?? NSWorkspace.shared.icon(forFile: url.path))
+                .resizable().aspectRatio(contentMode: .fit)
+                .frame(width: 34, height: 34)
+                .task(id: url) { thumbnail = await Self.thumbnail(of: url) }
                 // Drag it out; dropped somewhere, it leaves the shelf. Double-click opens it.
                 .overlay(FileDragSource(url: url))
             Text(url.lastPathComponent)
@@ -724,6 +800,14 @@ private struct FileCard: View {
         .animation(.snappy(duration: 0.18), value: hovering)
         .onHover { hovering = $0 }
         .help(url.path)
+    }
+
+    /// Quick Look's thumbnail (photos, PDFs, videos…), or nil to keep the Finder icon.
+    private static func thumbnail(of url: URL) async -> NSImage? {
+        let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: 34, height: 34),
+                                                   scale: NSScreen.main?.backingScaleFactor ?? 2,
+                                                   representationTypes: .thumbnail)
+        return try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request).nsImage
     }
 }
 
@@ -796,7 +880,8 @@ private final class FileDragView: NSView, NSDraggingSource {
 
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
         Shelf.shared.dragEnded()
-        if operation != [] { Shelf.shared.remove(url) }
+        // Dropped back on the shelf itself: it stays.
+        if operation != [], !Shelf.shared.covers(screenPoint) { Shelf.shared.remove(url) }
     }
 }
 
