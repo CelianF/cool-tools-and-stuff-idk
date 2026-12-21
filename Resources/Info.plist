@@ -24,6 +24,8 @@
     <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>Cool Tools' volume mixer changes the volume of each app by routing its sound through the mixer. Nothing is recorded or saved.</string>
     <key>NSServices</key>
     <array>
         <dict>

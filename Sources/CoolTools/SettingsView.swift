@@ -5,17 +5,21 @@ import ServiceManagement
 import SwiftUI
 
 struct SettingsView: View {
+    @Bindable private var nav = SettingsNavigation.shared
+
     var body: some View {
-        TabView {
-            Tab("General", systemImage: "gearshape") { GeneralPane() }
-            Tab("Shortcuts", systemImage: "keyboard") { ShortcutsPane() }
-            Tab("Emoji", systemImage: "face.smiling") { EmojiPane() }
-            Tab("Caffeine", systemImage: "cup.and.saucer") { CaffeinePane() }
-            Tab("Monitor", systemImage: "gauge.with.dots.needle.50percent") { ThermalPane() }
-            Tab("Corners", systemImage: "square.dashed") { CornersPane() }
-            Tab("HEIC", systemImage: "photo.on.rectangle.angled") { HEICPane() }
+        TabView(selection: $nav.tab) {
+            Tab("General", systemImage: "gearshape", value: SettingsTab.general) { GeneralPane() }
+            Tab("Shortcuts", systemImage: "keyboard", value: .shortcuts) { ShortcutsPane() }
+            Tab("Emoji", systemImage: "face.smiling", value: .emoji) { EmojiPane() }
+            Tab("Caffeine", systemImage: "cup.and.saucer", value: .caffeine) { CaffeinePane() }
+            Tab("Monitor", systemImage: "gauge.with.dots.needle.50percent", value: .monitor) { ThermalPane() }
+            Tab("Audio", systemImage: "speaker.wave.2", value: .audio) { AudioPane() }
+            Tab("Finder", systemImage: "folder", value: .finder) { HEICPane() }
+            Tab("Shelf", systemImage: "tray", value: .shelf) { ShelfPane() }
+            Tab("Corners", systemImage: "square.dashed", value: SettingsTab.corners) { CornersPane() }
         }
-        .frame(width: 560, height: 520)
+        .frame(width: 660, height: 540)
     }
 }
 
@@ -449,14 +453,31 @@ private struct CornersPane: View {
     }
 }
 
-// MARK: - HEIC
+// MARK: - Finder
 
 private struct HEICPane: View {
     @Bindable private var settings = AppSettings.shared
     @State private var targeted = false
+    @State private var extensionOn = FinderExtension.isEnabled
 
     var body: some View {
         Form {
+            Section("Finder") {
+                Toggle("⌘X then ⌘V moves files", isOn: $settings.finderCutPaste)
+                LabeledContent("Right-click menu") {
+                    if extensionOn {
+                        Label("On", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    } else {
+                        Button("Turn On…") {
+                            FinderExtension.enable()
+                            extensionOn = FinderExtension.isEnabled
+                            if !extensionOn { FinderExtension.openSettings() }
+                        }
+                    }
+                }
+                Text("Right-click in a Finder window → New File (text, Markdown, RTF, HTML, JSON, CSV, Python, shell, Swift), or on HEIC images → Convert to PNG.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section {
                 VStack(spacing: 8) {
                     Image(systemName: "photo.on.rectangle.angled").font(.system(size: 34, weight: .light))
@@ -472,13 +493,84 @@ private struct HEICPane: View {
                     HEICConverter.convertAndReport(urls)
                     return true
                 } isTargeted: { targeted = $0 }
+            } header: {
+                Text("HEIC to PNG")
             } footer: {
-                Text("In Finder: right-click HEIC files or a folder → Services → Convert to PNG. Orientation, colour profile, full resolution and metadata are kept.")
+                Text("In Finder: right-click HEIC images → Convert to PNG (or a folder → Services → Convert to PNG). Orientation, colour profile, full resolution and metadata are kept.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Section("Options") {
+            Section {
                 Toggle("Move the originals to the Trash", isOn: $settings.heicTrashOriginals)
                 Toggle("Show the PNGs in Finder when done", isOn: $settings.heicRevealInFinder)
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+// MARK: - Audio
+
+private struct AudioPane: View {
+    private let outputs = AudioOutputs.shared
+    private let mixer = VolumeMixer.shared
+
+    var body: some View {
+        Form {
+            Section("Output") {
+                Picker("Play sound through", selection: Binding(get: { outputs.defaultID }, set: { id in
+                    if let d = outputs.devices.first(where: { $0.id == id }) { outputs.select(d) }
+                })) {
+                    ForEach(outputs.devices) { Text($0.name).tag($0.id) }
+                }
+                LabeledContent("Volume") {
+                    Slider(value: Binding(get: { Double(outputs.volume) }, set: { outputs.setVolume(Float($0)) }), in: 0...1)
+                }
+            }
+            Section {
+                if mixer.apps.isEmpty { Text("No app is playing sound.").foregroundStyle(.secondary) }
+                ForEach(mixer.apps) { app in
+                    LabeledContent {
+                        HStack {
+                            Slider(value: Binding(get: { Double(mixer.volume(of: app)) }, set: { mixer.setVolume(Float($0), for: app) }), in: 0...2)
+                            Text(SystemStats.percent(Double(mixer.volume(of: app)))).monospacedDigit().frame(width: 48, alignment: .trailing)
+                        }
+                    } label: {
+                        Label {
+                            Text(app.name)
+                        } icon: {
+                            if let icon = app.icon { Image(nsImage: icon).resizable().frame(width: 18, height: 18) }
+                        }
+                    }
+                }
+                Button("Reset All to 100 %") { mixer.resetAll() }.disabled(mixer.volumes.isEmpty)
+                Button("Open Volume Mixer") { MixerPanel.show() }
+            } header: {
+                Text("Volume mixer")
+            } footer: {
+                Text("0–200 % per app, no audio driver. Apps at 100 % are left alone; others go through a Core Audio tap, which needs the System Audio Recording permission (asked the first time). Shortcuts for the mixer and for switching outputs are in Shortcuts.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+// MARK: - Shelf
+
+private struct ShelfPane: View {
+    @Bindable private var settings = AppSettings.shared
+    private let shelf = Shelf.shared
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("File shelf in the notch", isOn: $settings.shelfEnabled)
+                    .onChange(of: settings.shelfEnabled) { shelf.update() }
+                LabeledContent("On the shelf", value: "\(shelf.items.count) item\(shelf.items.count == 1 ? "" : "s")")
+                Button("Clear the Shelf") { shelf.clear() }.disabled(shelf.items.isEmpty)
+            } footer: {
+                Text("Drag files toward the notch: the shelf opens to take them. Hover the notch to see them again, drag them out anywhere, double-click to open. Without a notch it sits at the top centre of the screen.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)

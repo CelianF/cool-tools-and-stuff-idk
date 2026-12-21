@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import Observation
 
 /// A key plus modifiers. `keyCode` is a normalized virtual keycode: media versions of the
@@ -35,7 +36,7 @@ struct KeyCombo: Codable, Hashable {
 }
 
 enum HotkeyAction: String, Codable, CaseIterable, Identifiable {
-    case backlightDown, backlightUp, doNotDisturb, appSwitcher
+    case backlightDown, backlightUp, doNotDisturb, appSwitcher, screenText, nextOutput, volumeMixer
     var id: String { rawValue }
 
     var title: String {
@@ -44,6 +45,9 @@ enum HotkeyAction: String, Codable, CaseIterable, Identifiable {
         case .backlightUp: "Keyboard brightness up"
         case .doNotDisturb: "Toggle Do Not Disturb"
         case .appSwitcher: "App switcher (⌘⇥)"
+        case .screenText: "Copy text from screen"
+        case .nextOutput: "Next audio output"
+        case .volumeMixer: "Volume mixer"
         }
     }
 
@@ -53,6 +57,9 @@ enum HotkeyAction: String, Codable, CaseIterable, Identifiable {
         case .backlightUp: "light.max"
         case .doNotDisturb: "moon.zzz.fill"
         case .appSwitcher: "square.on.square"
+        case .screenText: "text.viewfinder"
+        case .nextOutput: "hifispeaker.2"
+        case .volumeMixer: "slider.vertical.3"
         }
     }
 
@@ -90,6 +97,9 @@ struct Hotkey: Codable, Identifiable, Hashable {
         Hotkey(action: .backlightUp, combo: KeyCombo(keyCode: KeyNames.f2, modifiers: .command)),
         Hotkey(action: .doNotDisturb, combo: KeyCombo(keyCode: KeyNames.f6, modifiers: []), hold: .sleepFocus),
         Hotkey(action: .appSwitcher, combo: KeyCombo(keyCode: KeyNames.f3, modifiers: [])),
+        Hotkey(action: .screenText, combo: KeyCombo(keyCode: UInt16(kVK_ANSI_2), modifiers: [.command, .shift])),
+        Hotkey(action: .nextOutput, combo: nil),
+        Hotkey(action: .volumeMixer, combo: nil),
     ]
 }
 
@@ -145,6 +155,8 @@ final class AppSettings {
     var cornerDisplays: CornerDisplays { didSet { store.set(cornerDisplays.rawValue, forKey: "cornerDisplays") } }
     var cornersHiddenInScreenshots: Bool { didSet { store.set(cornersHiddenInScreenshots, forKey: "cornersHiddenInScreenshots") } }
 
+    var finderCutPaste: Bool { didSet { store.set(finderCutPaste, forKey: "finderCutPaste") } }
+    var shelfEnabled: Bool { didSet { store.set(shelfEnabled, forKey: "shelfEnabled") } }
     var heicTrashOriginals: Bool { didSet { store.set(heicTrashOriginals, forKey: "heicTrashOriginals") } }
     var heicRevealInFinder: Bool { didSet { store.set(heicRevealInFinder, forKey: "heicRevealInFinder") } }
 
@@ -157,7 +169,7 @@ final class AppSettings {
             "thermalInMenuBar": true, "menuBarCPU": false, "menuBarMemory": false, "thermalFahrenheit": false, "thermalInterval": 2.0, "thermalAlert": true,
             "cornersEnabled": true, "cornerRadius": 10.0, "cornerContinuous": true, "cornersTop": true, "cornersBottom": true,
             "cornerDisplays": CornerDisplays.all.rawValue, "cornersHiddenInScreenshots": true,
-            "heicTrashOriginals": false, "heicRevealInFinder": true,
+            "heicTrashOriginals": false, "finderCutPaste": true, "shelfEnabled": true, "heicRevealInFinder": true,
         ])
         // Keep the user's bindings across versions: drop actions that no longer exist, add new ones with their defaults.
         let saved = Self.decodeHotkeys(store.data(forKey: "hotkeys"))
@@ -189,6 +201,8 @@ final class AppSettings {
         cornerDisplays = CornerDisplays(rawValue: store.string(forKey: "cornerDisplays") ?? "") ?? .all
         cornersHiddenInScreenshots = store.bool(forKey: "cornersHiddenInScreenshots")
         heicTrashOriginals = store.bool(forKey: "heicTrashOriginals")
+        finderCutPaste = store.bool(forKey: "finderCutPaste")
+        shelfEnabled = store.bool(forKey: "shelfEnabled")
         heicRevealInFinder = store.bool(forKey: "heicRevealInFinder")
     }
 

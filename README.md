@@ -12,6 +12,7 @@ A tiny SwiftUI menu bar app that replaces my Karabiner-Elements setup and adds a
 | F6 (hold) | Toggle Sleep Focus (or sleep / lock / caffeine — configurable) |
 | fn / 🌐 (alone, in a text field) | Liquid Glass emoji picker at the caret, English + French search |
 | fn / 🌐 double tap | Type the last emoji again |
+| ⌘⇧2 | Copy text from the screen: drag, then C |
 | Caps Lock on | Caffeinated: no idle sleep, and no sleep with the lid closed |
 
 It also does what these apps did, so they don't need to be installed:
@@ -23,8 +24,19 @@ It also does what these apps did, so they don't need to be installed:
   CPU and RAM can also go in the menu bar. Settings → Monitor graphs them.
 - **Displaperture** — rounded screen corners: radius, circular or continuous shape, top and/or bottom,
   all / built-in / external displays.
-- **HEIC → PNG** — in Finder, right-click HEIC files or a folder → Services → *Convert to PNG*
-  (or drop them on Settings → HEIC). PNGs go next to the originals.
+- **HEIC → PNG** — in Finder, right-click HEIC images → *Convert to PNG* (a folder: Services →
+  *Convert to PNG*, or drop it on Settings → Finder). PNGs go next to the originals.
+
+And a few from [Vorssaint](https://github.com/vorssaint/vorssaint-utils), rewritten from scratch:
+
+- **Finder cut & paste** — ⌘X then ⌘V moves files (⌘V becomes Finder's own ⌥⌘V).
+- **New File** — right-click in Finder → New File → text, Markdown, RTF, HTML, JSON, CSV, Python,
+  shell or Swift. A Finder Sync extension (Contents/PlugIns) asks the app to create it, then renames it.
+- **Output selector & volume mixer** — pick the output in the menu; *Volume Mixer…* sets each app
+  0–200 % through Core Audio process taps (no driver; needs System Audio Recording).
+- **Notch shelf** — drag files toward the notch to park them, hover the notch to drag them back out.
+- **Copy text from screen** — ⌘⇧2, drag over anything, press C. Vision OCR, on device; needs Screen
+  Recording.
 
 Everything can be rebound or turned off in Settings. Keys that aren't bound pass straight through,
 so fn+F4 and the rest of the top row behave like stock macOS.

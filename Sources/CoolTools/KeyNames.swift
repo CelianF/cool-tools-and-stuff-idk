@@ -58,3 +58,29 @@ enum KeyNames {
         return String(utf16CodeUnits: chars, count: length)
     }
 }
+
+// MARK: - Layout-aware keys
+
+extension KeyNames {
+    /// The character a key types with no modifiers on the current layout (lowercased), e.g. "x".
+    static func character(for keyCode: UInt16) -> String? {
+        guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+              let raw = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return nil }
+        let data = Unmanaged<CFData>.fromOpaque(raw).takeUnretainedValue() as Data
+        return data.withUnsafeBytes { buffer -> String? in
+            guard let layout = buffer.baseAddress?.assumingMemoryBound(to: UCKeyboardLayout.self) else { return nil }
+            var dead: UInt32 = 0
+            var chars = [UniChar](repeating: 0, count: 4)
+            var length = 0
+            let status = UCKeyTranslate(layout, keyCode, UInt16(kUCKeyActionDown), 0, UInt32(LMGetKbdType()),
+                                        OptionBits(kUCKeyTranslateNoDeadKeysBit), &dead, 4, &length, &chars)
+            guard status == noErr, length > 0 else { return nil }
+            return String(utf16CodeUnits: chars, count: length).lowercased()
+        }
+    }
+
+    /// The key that types `character` on the current layout (so ⌘C works on Dvorak too).
+    static func keyCode(for character: String) -> UInt16? {
+        (0..<128).map(UInt16.init).first { self.character(for: $0) == character }
+    }
+}

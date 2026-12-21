@@ -85,6 +85,11 @@ final class KeyEngine {
             let raw = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
             let key = KeyNames.mediaKeyCodes[raw] ?? raw
             let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+            if type == .keyDown, !isRepeat, FinderCutPaste.isMovePaste(event) {
+                // ⌘V after a Finder ⌘X: the same keystroke with ⌥ added, which is Finder's "Move Item Here".
+                event.flags.insert(.maskAlternate)
+                return pass
+            }
             let swallow = handleKey(key, KeyCombo.Modifiers(event.flags), down: type == .keyDown,
                                     isRepeat: isRepeat, source: "keycode \(raw)")
             return swallow ? nil : pass
@@ -156,6 +161,7 @@ final class KeyEngine {
         }
 
         if holding?.key == key { return true }
+        if let finder = FinderCutPaste.handle(key, mods, down: down, isRepeat: isRepeat) { return finder }
         guard let hotkey = settings.hotkeys.first(where: { $0.enabled && $0.combo == combo }) else { return false }
         swallowed.insert(key)
 

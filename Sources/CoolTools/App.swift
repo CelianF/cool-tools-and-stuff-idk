@@ -45,6 +45,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = Caffeine.shared
         Thermal.shared.start()
         ScreenCorners.update()
+        _ = AudioOutputs.shared
+        VolumeMixer.shared.start()
+        Shelf.shared.update()
+        FinderNewFile.listen()
+        FinderExtension.enableIfNeeded()
         NSApp.servicesProvider = ServiceProvider()
         NSUpdateDynamicServices()
         let trusted = AXIsProcessTrusted()
@@ -62,6 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         Caffeine.shared.shutdown()
+        VolumeMixer.shared.shutdown()
         GlobeKey.release()
     }
 }
@@ -70,34 +76,75 @@ private struct MenuContent: View {
     @Bindable private var caffeine = Caffeine.shared
     private let thermal = Thermal.shared
     private let stats = SystemStats.shared
+    private let outputs = AudioOutputs.shared
 
+    // Every row is a button (plain text rows made the highlight skip around): each opens the
+    // matching Activity Monitor tab, Storage settings or the Monitor tab.
     var body: some View {
-        Section("System") {
-            Text("CPU \(SystemStats.percent(stats.cpu)) · GPU \(SystemStats.percent(stats.gpu))")
-            Text("Memory \(SystemStats.bytes(stats.memoryUsed)) of \(SystemStats.bytes(stats.memoryTotal)) · Pressure \(SystemStats.percent(stats.memoryPressure))")
-            if stats.swapUsed > 0 { Text("Swap \(SystemStats.bytes(stats.swapUsed))") }
-            Text("Network ↓ \(SystemStats.rate(stats.networkDown)) ↑ \(SystemStats.rate(stats.networkUp))")
-            if let free = stats.diskFree { Text("Disk \(SystemStats.bytes(UInt64(free))) free") }
+        Button("CPU \(SystemStats.percent(stats.cpu)) · GPU \(SystemStats.percent(stats.gpu))") { ActivityMonitor.open(.cpu) }
+        Button("Memory \(SystemStats.bytes(stats.memoryUsed)) of \(SystemStats.bytes(stats.memoryTotal)) · Pressure \(SystemStats.percent(stats.memoryPressure))") {
+            ActivityMonitor.open(.memory)
         }
-        Section("Thermal") {
-            Text("CPU \(thermal.format(thermal.cpuTemperature)) · Pressure: \(thermal.pressureTitle)")
-            if let limit = thermal.speedLimit { Text("Speed limit \(limit) %") }
-            if let limit = thermal.schedulerLimit { Text("Scheduler limit \(limit) %") }
-            if let cpus = thermal.availableCPUs { Text("Available CPUs: \(cpus)") }
+        if stats.swapUsed > 0 { Button("Swap \(SystemStats.bytes(stats.swapUsed))") { ActivityMonitor.open(.memory) } }
+        Button("Network ↓ \(SystemStats.rate(stats.networkDown)) ↑ \(SystemStats.rate(stats.networkUp))") { ActivityMonitor.open(.network) }
+        if let free = stats.diskFree {
+            Button("Disk \(SystemStats.bytes(UInt64(free))) free") {
+                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.settings.Storage")!)
+            }
         }
+        Button("Temperature \(thermal.format(thermal.cpuTemperature)) · Thermal pressure \(thermal.pressureTitle)") {
+            DispatchQueue.main.async { SettingsWindow.show(tab: .monitor) }
+        }
+        if let limit = thermal.speedLimit {
+            Button("CPU speed limit \(limit) % · \(thermal.availableCPUs ?? 0) CPUs") { DispatchQueue.main.async { SettingsWindow.show(tab: .monitor) } }
+        }
+        Divider()
+        Picker(selection: Binding(get: { outputs.defaultID }, set: { id in
+            if let d = outputs.devices.first(where: { $0.id == id }) { outputs.select(d) }
+        })) {
+            ForEach(outputs.devices) { Text($0.name).tag($0.id) }
+        } label: {
+            Text("Output: \(outputs.current?.name ?? "—")")
+        }
+        Button("Volume Mixer…") { DispatchQueue.main.async { MixerPanel.show() } }
         Divider()
         Toggle("Caffeinate", isOn: $caffeine.manual)
         if caffeine.isActive { Text(caffeine.manual ? "Awake (manual)" : "Awake (Caps Lock)") }
         Divider()
-        Button("Settings…") { DispatchQueue.main.async { SettingsWindow.show() } }.keyboardShortcut(",")
+        Button("Settings…") { DispatchQueue.main.async { SettingsWindow.show(tab: nil) } }.keyboardShortcut(",")
         Button("Quit Cool Tools") { NSApp.terminate(nil) }.keyboardShortcut("q")
+    }
+}
+
+enum SettingsTab: Hashable { case general, shortcuts, emoji, caffeine, monitor, corners, finder, audio, shelf }
+
+@Observable
+final class SettingsNavigation {
+    static let shared = SettingsNavigation()
+    var tab: SettingsTab = .general
+}
+
+/// Opens Activity Monitor on a given tab (its own "SelectedTab" preference, read at launch).
+enum ActivityMonitor {
+    enum Pane: Int { case cpu = 0, memory = 1, energy = 2, disk = 3, network = 4 }
+
+    static func open(_ pane: Pane) {
+        let id = "com.apple.ActivityMonitor"
+        if NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty {
+            CFPreferencesSetAppValue("SelectedTab" as CFString, pane.rawValue as CFNumber, id as CFString)
+            CFPreferencesAppSynchronize(id as CFString)
+        }
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
+            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+        }
     }
 }
 
 enum SettingsWindow {
     private static var window: NSWindow?
 
-    static func show() {
+    static func show(tab: SettingsTab? = nil) {
+        if let tab { SettingsNavigation.shared.tab = tab }
         if window == nil {
             let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView()))
             w.title = "Cool Tools"
@@ -137,6 +184,11 @@ enum SelfTest {
               "memory:", SystemStats.bytes(st.memoryUsed), "/", SystemStats.bytes(st.memoryTotal), "pressure:", SystemStats.percent(st.memoryPressure),
               "swap:", SystemStats.bytes(st.swapUsed), "net:", SystemStats.rate(st.networkDown), SystemStats.rate(st.networkUp),
               "disk free:", st.diskFree.map { SystemStats.bytes(UInt64($0)) } ?? "—")
+        print("key x:", KeyNames.character(for: 7) ?? "?", "keycode for c:", KeyNames.keyCode(for: "c") ?? 999)
+        print("outputs:", AudioOutputs.shared.devices.map(\.name), "current:", AudioOutputs.shared.current?.name ?? "—")
+        VolumeMixer.shared.start()
+        print("audio apps:", VolumeMixer.shared.apps.map { "\($0.name)\($0.playing ? " ▶︎" : "")" })
+        print("finder extension:", FinderExtension.isEnabled)
         print("cpu temperature:", thermal.format(thermal.cpuTemperature), "pressure:", thermal.pressureTitle, "sensors:", thermal.sensors.count)
         if CommandLine.arguments.count > 2 {
             let urls = CommandLine.arguments.dropFirst(2).map { URL(fileURLWithPath: $0) }
