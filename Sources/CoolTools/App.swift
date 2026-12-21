@@ -52,11 +52,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         FinderExtension.enableIfNeeded()
         NSApp.servicesProvider = ServiceProvider()
         NSUpdateDynamicServices()
-        let trusted = AXIsProcessTrusted()
-        KeyEngine.shared.start(prompt: !trusted)
-        if !trusted || !UserDefaults.standard.bool(forKey: "launchedBefore") {
+        // Right after the app is replaced (a rebuild, an update), macOS can report "not trusted" for a
+        // moment even though the permission is there. Start quietly (the tap retries until trusted)
+        // and only ask, and open Settings, if it's still missing a few seconds later.
+        KeyEngine.shared.start(prompt: false)
+        if !UserDefaults.standard.bool(forKey: "launchedBefore") {
             UserDefaults.standard.set(true, forKey: "launchedBefore")
             SettingsWindow.show()
+        }
+        if !AXIsProcessTrusted() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+                guard !AXIsProcessTrusted() else { return }
+                KeyEngine.shared.start(prompt: true)
+                SettingsWindow.show()
+            }
         }
     }
 
