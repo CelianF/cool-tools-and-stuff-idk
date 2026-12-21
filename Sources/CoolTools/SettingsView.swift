@@ -65,6 +65,7 @@ private struct GeneralPane: View {
                         launchAtLogin = SMAppService.mainApp.status == .enabled
                     }
                 Toggle("Show on-screen feedback", isOn: $settings.showHUD)
+                Toggle("⌘Q quits Chrome and other Chromium browsers at once (no “hold ⌘Q”)", isOn: $settings.instantQuit)
                 Toggle("Show menu bar icon", isOn: $settings.showMenuBarIcon)
                 if !settings.showMenuBarIcon {
                     Text("Open Cool Tools again from Applications to get back here.")

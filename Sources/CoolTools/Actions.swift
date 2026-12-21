@@ -162,3 +162,23 @@ enum Shell {
         return String(decoding: data, as: UTF8.self)
     }
 }
+
+// MARK: - Instant quit
+
+/// Chromium browsers make you hold ⌘Q. Here ⌘Q asks them to quit straight away, the same way the
+/// Dock's Quit does (a quit Apple event), which skips that warning. Repeats of the held key are eaten.
+enum InstantQuit {
+    static let browsers: Set<String> = [
+        "com.google.Chrome", "com.google.Chrome.beta", "com.google.Chrome.dev", "com.google.Chrome.canary",
+        "com.brave.Browser", "com.microsoft.edgemac", "com.vivaldi.Vivaldi", "com.operasoftware.Opera",
+        "org.chromium.Chromium", "company.thebrowser.Browser", "company.thebrowser.dia",
+    ]
+
+    static func handle(_ key: UInt16, _ mods: KeyCombo.Modifiers, isRepeat: Bool) -> Bool {
+        guard AppSettings.shared.instantQuit, mods == .command,
+              let app = NSWorkspace.shared.frontmostApplication, let id = app.bundleIdentifier, browsers.contains(id),
+              KeyNames.character(for: key) == "q" else { return false }
+        if !isRepeat { DispatchQueue.main.async { app.terminate() } }
+        return true
+    }
+}

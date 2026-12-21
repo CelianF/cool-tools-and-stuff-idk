@@ -13,6 +13,7 @@ A tiny SwiftUI menu bar app that replaces my Karabiner-Elements setup and adds a
 | fn / 🌐 (alone, in a text field) | Liquid Glass emoji picker at the caret, English + French search |
 | fn / 🌐 double tap | Type the last emoji again |
 | ⌘⇧2 | Copy text from the screen: drag, then C |
+| ⌘Q in Chrome, Brave, Edge, Arc… | Quits at once, no “hold ⌘Q to quit” |
 | Caps Lock on | Caffeinated: no idle sleep, and no sleep with the lid closed |
 
 It also does what these apps did, so they don't need to be installed:

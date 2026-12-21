@@ -158,6 +158,7 @@ final class AppSettings {
     var finderCutPaste: Bool { didSet { store.set(finderCutPaste, forKey: "finderCutPaste") } }
     /// Built-in New File types shown in Finder's menu (by extension).
     var newFileTypes: [String] { didSet { store.set(newFileTypes, forKey: "newFileTypes"); FinderNewFile.syncMenu() } }
+    var instantQuit: Bool { didSet { store.set(instantQuit, forKey: "instantQuit") } }
     var shelfEnabled: Bool { didSet { store.set(shelfEnabled, forKey: "shelfEnabled") } }
     var heicTrashOriginals: Bool { didSet { store.set(heicTrashOriginals, forKey: "heicTrashOriginals") } }
     var heicRevealInFinder: Bool { didSet { store.set(heicRevealInFinder, forKey: "heicRevealInFinder") } }
@@ -171,7 +172,7 @@ final class AppSettings {
             "thermalInMenuBar": false, "menuBarCPU": false, "menuBarMemory": false, "thermalFahrenheit": false, "thermalInterval": 2.0, "thermalAlert": true,
             "cornersEnabled": true, "cornerRadius": 10.0, "cornerContinuous": true, "cornersTop": true, "cornersBottom": true,
             "cornerDisplays": CornerDisplays.all.rawValue, "cornersHiddenInScreenshots": true,
-            "heicTrashOriginals": false, "finderCutPaste": true, "shelfEnabled": true, "heicRevealInFinder": true,
+            "heicTrashOriginals": false, "finderCutPaste": true, "instantQuit": true, "shelfEnabled": true, "heicRevealInFinder": true,
         ])
         // Keep the user's bindings across versions: drop actions that no longer exist, add new ones with their defaults.
         let saved = Self.decodeHotkeys(store.data(forKey: "hotkeys"))
@@ -204,6 +205,7 @@ final class AppSettings {
         cornersHiddenInScreenshots = store.bool(forKey: "cornersHiddenInScreenshots")
         heicTrashOriginals = store.bool(forKey: "heicTrashOriginals")
         finderCutPaste = store.bool(forKey: "finderCutPaste")
+        instantQuit = store.bool(forKey: "instantQuit")
         shelfEnabled = store.bool(forKey: "shelfEnabled")
         newFileTypes = store.stringArray(forKey: "newFileTypes") ?? FinderNewFile.builtIn.map(\.ext)
         heicRevealInFinder = store.bool(forKey: "heicRevealInFinder")

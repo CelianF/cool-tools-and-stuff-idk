@@ -162,6 +162,10 @@ final class KeyEngine {
 
         if holding?.key == key { return true }
         if let finder = FinderCutPaste.handle(key, mods, down: down, isRepeat: isRepeat) { return finder }
+        if InstantQuit.handle(key, mods, isRepeat: isRepeat) {
+            swallowed.insert(key)
+            return true
+        }
         guard let hotkey = settings.hotkeys.first(where: { $0.enabled && $0.combo == combo }) else { return false }
         swallowed.insert(key)
 
