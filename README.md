@@ -12,7 +12,7 @@ A tiny SwiftUI menu bar app that replaces my Karabiner-Elements setup and adds a
 | F6 (hold) | Toggle Sleep Focus (or sleep / lock / caffeine — configurable) |
 | fn / 🌐 (alone, in a text field) | Liquid Glass emoji picker at the caret, English + French search |
 | fn / 🌐 double tap | Type the last emoji again |
-| Tap ⌘ then hold (or ⌘⇧2) | Select text on screen like in a PDF, then C |
+| Tap ⌘ then hold | Select text on screen like in a PDF, then C |
 | ⌘Q in Chrome, Brave, Edge, Arc… | Quits at once, no “hold ⌘Q to quit” |
 | Caps Lock on | Caffeinated: no idle sleep, and no sleep with the lid closed |
 
@@ -36,7 +36,7 @@ And a few from [Vorssaint](https://github.com/vorssaint/vorssaint-utils), rewrit
 - **Volume mixer** — the menu has a row per app that plays; *Volume Mixer…* shows each app that plays
   with play/pause and its own volume, 0–200 %, through Core Audio process taps (no driver; needs System Audio Recording).
 - **Notch shelf** — drag files toward the notch to park them, hover the notch to drag them back out.
-- **Copy text from screen** — tap ⌘ then hold it (or press ⌘⇧2): the whole screen's text becomes selectable like a PDF (drag, double-click a word, triple-click a line, ⌘A), then C. Vision OCR, on device; needs Screen
+- **Copy text from screen** — tap ⌘ then hold it: the whole screen's text becomes selectable like a PDF (drag, double-click a word, triple-click a line, ⌘A), then C. Vision OCR, on device; needs Screen
   Recording.
 
 Everything can be rebound or turned off in Settings. Keys that aren't bound pass straight through,

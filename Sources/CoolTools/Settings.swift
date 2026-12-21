@@ -36,7 +36,7 @@ struct KeyCombo: Codable, Hashable {
 }
 
 enum HotkeyAction: String, Codable, CaseIterable, Identifiable {
-    case backlightDown, backlightUp, doNotDisturb, appSwitcher, screenText, nextOutput, volumeMixer
+    case backlightDown, backlightUp, doNotDisturb, appSwitcher, nextOutput, volumeMixer
     var id: String { rawValue }
 
     var title: String {
@@ -45,7 +45,6 @@ enum HotkeyAction: String, Codable, CaseIterable, Identifiable {
         case .backlightUp: "Keyboard brightness up"
         case .doNotDisturb: "Toggle Do Not Disturb"
         case .appSwitcher: "App switcher (⌘⇥)"
-        case .screenText: "Copy text from screen"
         case .nextOutput: "Next audio output"
         case .volumeMixer: "Volume mixer"
         }
@@ -57,7 +56,6 @@ enum HotkeyAction: String, Codable, CaseIterable, Identifiable {
         case .backlightUp: "light.max"
         case .doNotDisturb: "moon.zzz.fill"
         case .appSwitcher: "square.on.square"
-        case .screenText: "text.viewfinder"
         case .nextOutput: "hifispeaker.2"
         case .volumeMixer: "slider.vertical.3"
         }
@@ -97,7 +95,6 @@ struct Hotkey: Codable, Identifiable, Hashable {
         Hotkey(action: .backlightUp, combo: KeyCombo(keyCode: KeyNames.f2, modifiers: .command)),
         Hotkey(action: .doNotDisturb, combo: KeyCombo(keyCode: KeyNames.f6, modifiers: []), hold: .sleepFocus),
         Hotkey(action: .appSwitcher, combo: KeyCombo(keyCode: KeyNames.f3, modifiers: [])),
-        Hotkey(action: .screenText, combo: KeyCombo(keyCode: UInt16(kVK_ANSI_2), modifiers: [.command, .shift])),
         Hotkey(action: .nextOutput, combo: nil),
         Hotkey(action: .volumeMixer, combo: nil),
     ]

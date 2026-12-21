@@ -3,7 +3,7 @@ import ScreenCaptureKit
 import Vision
 
 /// Select and copy text from anything on screen, like selecting text in a PDF.
-/// Tap ⌘, then press and hold it (or use the shortcut, ⌘⇧2 by default): the screen freezes and all
+/// Tap ⌘, then press and hold it: the screen freezes and all
 /// of its text is read. Over text the pointer becomes an I-beam; drag to select across lines,
 /// double-click for a word, triple-click for a line. C (⌘C with ⌘ still down) or ↩ copies; ⎋ or a
 /// click away from any text closes. Recognition runs on the Mac (Vision, French and English) and
@@ -89,13 +89,27 @@ struct TextLine {
 }
 
 enum Reader {
+    /// Vision loads its text models on first use, which can take many seconds right after login.
+    /// Called at launch so the first ⌘ gesture is instant.
+    static func warmUp() {
+        DispatchQueue.global(qos: .utility).async {
+            let size = NSSize(width: 200, height: 40)
+            let image = NSImage(size: size, flipped: false) { r in
+                NSColor.white.setFill(); r.fill()
+                ("Cool Tools" as NSString).draw(at: NSPoint(x: 10, y: 8), withAttributes: [.font: NSFont.systemFont(ofSize: 20)])
+                return true
+            }
+            guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
+            _ = lines(in: cg, size: size)
+        }
+    }
+
     /// Reads the whole image and returns its lines in reading order, laid out for a view of `size`.
     static func lines(in image: CGImage, size: NSSize) -> [TextLine] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = true
         request.recognitionLanguages = ["fr-FR", "en-US"]
-        request.automaticallyDetectsLanguage = true
         try? VNImageRequestHandler(cgImage: image).perform([request])
         var lines: [TextLine] = (request.results ?? []).compactMap { observation in
             guard let candidate = observation.topCandidates(1).first else { return nil }

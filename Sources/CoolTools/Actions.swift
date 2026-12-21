@@ -7,7 +7,6 @@ enum Actions {
         case .backlightUp: KeyboardBacklight.step(by: 1)
         case .doNotDisturb: DoNotDisturb.toggle()
         case .appSwitcher: AppSwitcher.begin(); AppSwitcher.end() // handled as press/release by KeyEngine
-        case .screenText: ScreenText.start()
         case .nextOutput: AudioOutputs.shared.selectNext()
         case .volumeMixer: MixerPanel.toggle()
         }

@@ -31,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ScreenCorners.update()
         _ = AudioOutputs.shared
         VolumeMixer.shared.start()
+        if AppSettings.shared.screenTextHoldCommand { Reader.warmUp() }
         Shelf.shared.update()
         FinderNewFile.listen()
         FinderExtension.enableIfNeeded()
