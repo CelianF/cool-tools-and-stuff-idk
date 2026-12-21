@@ -537,7 +537,8 @@ private struct ShelfView: View {
 
     private var size: CGSize {
         if shelf.isOpen { return CGSize(width: Shelf.openWidth, height: notch.height + shelf.openBody) }
-        return CGSize(width: notch.width + (shelf.isEmpty ? 0 : Shelf.earWidth * 2), height: notch.height)
+        // 1 px more on every side than the notch, so none of the real notch's edge shows around it.
+        return CGSize(width: notch.width + (shelf.isEmpty ? 0 : Shelf.earWidth * 2) + 2, height: notch.height + 1)
     }
 
     var body: some View {
