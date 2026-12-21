@@ -868,9 +868,37 @@ private final class FileDragView: NSView, NSDraggingSource {
         area = a
     }
 
-    override func mouseEntered(with event: NSEvent) { hover(true) }
+    private var inside = false
+    private var scrollMonitor: Any?
 
-    override func mouseExited(with event: NSEvent) { hover(false) }
+    override func mouseEntered(with event: NSEvent) { set(true) }
+
+    override func mouseExited(with event: NSEvent) { set(false) }
+
+    private func set(_ value: Bool) {
+        guard value != inside else { return }
+        inside = value
+        hover(value)
+    }
+
+    /// When the list scrolls under a still pointer AppKit sends no enter/exit: look again after
+    /// each scroll event, once the cards have moved.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let scrollMonitor { NSEvent.removeMonitor(scrollMonitor) }
+        scrollMonitor = nil
+        guard window != nil else { set(false); return }
+        scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            DispatchQueue.main.async { self?.recheck() }
+            return event
+        }
+    }
+
+    private func recheck() {
+        guard let window else { return }
+        let p = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        set(bounds.insetBy(dx: -3, dy: -3).contains(p))
+    }
 
     /// Swipes and the wheel go through this view to the file list under it: for a scroll event it
     /// isn't there at all (SwiftUI's ScrollView isn't an AppKit ancestor it could forward to).
