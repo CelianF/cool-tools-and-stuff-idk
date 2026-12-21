@@ -165,7 +165,7 @@ final class Shelf {
         ClipVault.save(clips)
     }
 
-    func copy(_ clip: Clip) {
+    func copy(_ clip: Clip, done: @escaping () -> Void = {}) {
         let write = {
             let pb = NSPasteboard.general
             pb.clearContents()
@@ -184,8 +184,7 @@ final class Shelf {
                     if pb.changeCount == count { pb.clearContents() }
                 }
             }
-            HUD.show(symbol: clip.secret ? "lock.fill" : "doc.on.clipboard.fill",
-                     title: clip.secret ? "Password copied · cleared in 90 s" : "Copied")
+            done()
         }
         clip.secret ? SecretGate.unlock("copy a password from the shelf", then: write) : write()
     }
@@ -193,7 +192,6 @@ final class Shelf {
     func copy(_ url: URL) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.writeObjects([url as NSURL])
-        HUD.show(symbol: "doc.on.clipboard.fill", title: "Copied \(url.lastPathComponent)")
     }
 
     private static func pngData(from pb: NSPasteboard) -> Data? {
@@ -277,12 +275,12 @@ final class Shelf {
             if !onNotch { holdClosed = false }
             if !isEmpty, onNotch, !holdClosed {
                 open()
-            } else if isOpen, !openRect.insetBy(dx: -2, dy: -2).contains(location) {
-                // Pointer gone: close now.
-                closeWork?.cancel()
-                close()
+            } else if isOpen, !openRect.insetBy(dx: -8, dy: -8).contains(location) {
+                // Pointer gone: close shortly (not on a slip of the mouse past the edge).
+                if closeWork?.isCancelled ?? true { scheduleClose(after: 0.25) }
             } else {
                 closeWork?.cancel()
+                closeWork = nil
             }
         }
     }
@@ -306,7 +304,10 @@ final class Shelf {
 
     private func scheduleClose(after delay: TimeInterval) {
         closeWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.close() }
+        let work = DispatchWorkItem { [weak self] in
+            self?.closeWork = nil
+            self?.close()
+        }
         closeWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
@@ -607,16 +608,19 @@ private struct ClipRow: View {
         HStack(spacing: 8) {
             preview
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 6)
+                .frame(maxHeight: .infinity)
+                // The highlight stays on the text; the buttons keep their own look.
+                .background(hovering ? Color.white.opacity(0.08) : .clear, in: .rect(cornerRadius: 7))
                 .contentShape(.rect)
+                .onHover { hovering = $0 }
                 .onTapGesture(count: 2) { Shelf.shared.copy(clip) }
-            RowButton(symbol: "doc.on.doc.fill", help: "Copy") { Shelf.shared.copy(clip) }
+            CopyButton(size: 20) { done in Shelf.shared.copy(clip, done: done) }
             RowButton(symbol: "xmark", help: "Remove") { Shelf.shared.delete(clip) }
         }
-        .padding(.leading, 8)
+        .padding(.leading, 2)
         .padding(.trailing, 3)
         .frame(height: Shelf.rowHeight)
-        .background(hovering ? Color.white.opacity(0.08) : .clear, in: .rect(cornerRadius: 7))
-        .onHover { hovering = $0 }
         .help("Pasted \(clip.date.formatted(date: .abbreviated, time: .shortened)) · double-click to copy · right-click for more")
         .contextMenu {
             if clip.kind == .text {
@@ -708,7 +712,11 @@ private struct FileCard: View {
         .frame(width: 64, height: 62)
         .background(hovering ? Color.white.opacity(0.1) : .clear, in: .rect(cornerRadius: 12))
         .overlay(alignment: .topLeading) {
-            if hovering { CardButton(symbol: "doc.on.doc.fill", help: "Copy") { Shelf.shared.copy(url) }.offset(x: -3, y: -3) }
+            if hovering {
+                CopyButton(size: 20, card: true) { done in Shelf.shared.copy(url); done() }
+                    .offset(x: -3, y: -3)
+                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+            }
         }
         .overlay(alignment: .topTrailing) {
             if hovering { CardButton(symbol: "xmark", help: "Remove from the shelf") { Shelf.shared.remove(url) }.offset(x: 3, y: -3) }
@@ -789,5 +797,36 @@ private final class FileDragView: NSView, NSDraggingSource {
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
         Shelf.shared.dragEnded()
         if operation != [] { Shelf.shared.remove(url) }
+    }
+}
+
+/// Copy: the icon turns into a check for a moment once it's on the clipboard (no bubble).
+private struct CopyButton: View {
+    let size: CGFloat
+    var card = false
+    let action: (_ done: @escaping () -> Void) -> Void
+    @State private var hovering = false
+    @State private var copied = false
+
+    var body: some View {
+        Button {
+            action {
+                withAnimation(.snappy) { copied = true }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { withAnimation(.snappy) { copied = false } }
+            }
+        } label: {
+            Image(systemName: copied ? "checkmark" : "doc.on.doc.fill")
+                .contentTransition(.symbolEffect(.replace))
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(copied ? .green : .white.opacity(card || hovering ? 1 : 0.8))
+                .frame(width: size, height: size)
+                .background(card ? Color(white: hovering ? 0.45 : 0.3) : .white.opacity(hovering ? 0.28 : 0.14), in: .circle)
+                .overlay { if card { Circle().strokeBorder(.black.opacity(0.6), lineWidth: 1.5) } }
+                .scaleEffect(copied ? 1.12 : 1)
+                .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("Copy")
     }
 }
