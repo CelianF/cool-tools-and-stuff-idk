@@ -444,7 +444,7 @@ private struct HEICPane: View {
                     return true
                 } isTargeted: { targeted = $0 }
             } footer: {
-                Text("Also in Finder: select HEIC files or a folder, right-click → Quick Actions or Services → Convert to PNG. Orientation, colour profile, full resolution and metadata are kept.")
+                Text("In Finder: right-click HEIC files or a folder → Services → Convert to PNG. Orientation, colour profile, full resolution and metadata are kept.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Options") {

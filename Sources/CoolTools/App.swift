@@ -58,7 +58,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 private struct MenuContent: View {
     @Bindable private var caffeine = Caffeine.shared
-    @Bindable private var settings = AppSettings.shared
     private let thermal = Thermal.shared
 
     var body: some View {
@@ -71,13 +70,6 @@ private struct MenuContent: View {
         Divider()
         Toggle("Caffeinate", isOn: $caffeine.manual)
         if caffeine.isActive { Text(caffeine.manual ? "Awake (manual)" : "Awake (Caps Lock)") }
-        Toggle("Round Screen Corners", isOn: $settings.cornersEnabled)
-            .onChange(of: settings.cornersEnabled) { ScreenCorners.update() }
-        Divider()
-        if settings.emojiPickerEnabled {
-            Button("Emoji Picker") { DispatchQueue.main.async { EmojiPicker.shared.open() } }
-        }
-        Button("Convert HEIC to PNG…") { DispatchQueue.main.async { HEICConverter.chooseAndConvert() } }
         Divider()
         Button("Settings…") { DispatchQueue.main.async { SettingsWindow.show() } }.keyboardShortcut(",")
         Button("Quit Cool Tools") { NSApp.terminate(nil) }.keyboardShortcut("q")

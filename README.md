@@ -21,8 +21,8 @@ It also does what these apps did, so they don't need to be installed:
   every temperature sensor.
 - **Displaperture** — rounded screen corners: radius, circular or continuous shape, top and/or bottom,
   all / built-in / external displays.
-- **HEIC → PNG** — menu bar → *Convert HEIC to PNG…*, the drop zone in Settings → HEIC, or Finder's
-  right-click → Quick Actions / Services → *Convert to PNG*. PNGs go next to the originals.
+- **HEIC → PNG** — in Finder, right-click HEIC files or a folder → Services → *Convert to PNG*
+  (or drop them on Settings → HEIC). PNGs go next to the originals.
 
 Everything can be rebound or turned off in Settings. Keys that aren't bound pass straight through,
 so fn+F4 and the rest of the top row behave like stock macOS.
