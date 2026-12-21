@@ -582,7 +582,7 @@ private struct ShelfView: View {
                     .padding(.top, notch.height)
                     .transition(.asymmetric(insertion: .opacity.combined(with: .scale(scale: 0.92, anchor: .top))
                                                 .animation(Shelf.openAnimation.delay(0.05)),
-                                            removal: .opacity.animation(.easeOut(duration: 0.12))))
+                                            removal: .opacity.animation(.easeOut(duration: 0.08))))
             } else if !shelf.isEmpty {
                 closedContent
                     .frame(width: size.width, height: notch.height)
@@ -593,6 +593,12 @@ private struct ShelfView: View {
                     .frame(height: notch.height)
                     .transition(.opacity.animation(.easeOut(duration: 0.15)))
             }
+        }
+        // Nothing is ever drawn outside the black: while it shrinks back, what's still fading out
+        // (a row's ✕ at the edge…) is cut by the same animated outline.
+        .mask(alignment: .top) {
+            NotchOutline(top: shelf.isOpen ? 12 : 6, bottom: shelf.isOpen ? 20 : 10)
+                .frame(width: size.width + (shelf.isOpen ? 24 : 12), height: size.height)
         }
         .onChange(of: shelf.isOpen) { arming = nil }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
