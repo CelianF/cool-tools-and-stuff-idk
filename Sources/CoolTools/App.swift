@@ -4,28 +4,11 @@ import SwiftUI
 @main
 struct CoolToolsApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @Bindable private var settings = AppSettings.shared
-    private var caffeine = Caffeine.shared
-    private var thermal = Thermal.shared
-    private var stats = SystemStats.shared
 
-    /// What the menu bar shows after the face, e.g. "52°  CPU 12%  RAM 61%".
-    private var menuBarText: String? {
-        var parts: [String] = []
-        if settings.thermalInMenuBar { parts.append(thermal.format(thermal.cpuTemperature)) }
-        if settings.menuBarCPU { parts.append("CPU \(Int((stats.cpu * 100).rounded()))%") }
-        if settings.menuBarMemory { parts.append("RAM \(Int((stats.memoryFraction * 100).rounded()))%") }
-        return parts.isEmpty ? nil : parts.joined(separator: "  ")
-    }
-
+    // The menu bar item is an AppKit status item (StatusMenu): it can hold sliders and buttons,
+    // and its contents don't rebuild under the pointer. SwiftUI only needs a scene to exist.
     var body: some Scene {
-        MenuBarExtra(isInserted: $settings.showMenuBarIcon) {
-            MenuContent()
-        } label: {
-            Image(nsImage: MenuBarIcon.image(awake: caffeine.isActive,
-                                             text: menuBarText,
-                                             hot: thermal.isThrottling))
-        }
+        Settings { EmptyView() }
     }
 }
 
@@ -44,6 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let front = NSWorkspace.shared.frontmostApplication { TextFocus.wakeAccessibility(of: front) }
         _ = Caffeine.shared
         Thermal.shared.start()
+        StatusMenu.shared.install()
         ScreenCorners.update()
         _ = AudioOutputs.shared
         VolumeMixer.shared.start()
@@ -78,63 +62,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Caffeine.shared.shutdown()
         VolumeMixer.shared.shutdown()
         GlobeKey.release()
-    }
-}
-
-private struct MenuContent: View {
-    @Bindable private var caffeine = Caffeine.shared
-    private let thermal = Thermal.shared
-    private let stats = SystemStats.shared
-    private let outputs = AudioOutputs.shared
-
-    private var memoryTitle: String {
-        "Memory \(SystemStats.bytes(stats.memoryUsed)) of \(SystemStats.bytes(stats.memoryTotal)) · Pressure \(SystemStats.percent(stats.memoryPressure))"
-    }
-
-    // Every row is a button (plain text rows made the highlight skip around): each opens the
-    // matching Activity Monitor tab, Storage settings or the Monitor tab.
-    var body: some View {
-        Toggle("Caffeinate", isOn: $caffeine.manual)
-        if caffeine.isActive { Text(caffeine.manual ? "Awake (manual)" : "Awake (Caps Lock)") }
-        Divider()
-        Button("Temperature \(thermal.format(thermal.cpuTemperature)) · Thermal pressure \(thermal.pressureTitle)") {
-            DispatchQueue.main.async { SettingsWindow.show(tab: .monitor) }
-        }
-        Button("CPU \(SystemStats.percent(stats.cpu)) · GPU \(SystemStats.percent(stats.gpu))") { ActivityMonitor.open(.cpu) }
-        // Swapping means memory is short: the memory rows get an orange dot (menus ignore text colour).
-        Button { ActivityMonitor.open(.memory) } label: {
-            if stats.swapUsed > 0 {
-                Label { Text(memoryTitle) } icon: { Image(nsImage: MenuDot.orange) }
-            } else {
-                Text(memoryTitle)
-            }
-        }
-        if stats.swapUsed > 0 {
-            Button { ActivityMonitor.open(.memory) } label: {
-                Label { Text("Swap \(SystemStats.bytes(stats.swapUsed))") } icon: { Image(nsImage: MenuDot.orange) }
-            }
-        }
-        Button("Network ↓ \(SystemStats.rate(stats.networkDown)) ↑ \(SystemStats.rate(stats.networkUp))") { ActivityMonitor.open(.network) }
-        if let free = stats.diskFree {
-            Button("Disk \(SystemStats.diskBytes(free)) free") {
-                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.settings.Storage")!)
-            }
-        }
-        if let limit = thermal.speedLimit {
-            Button("CPU speed limit \(limit) % · \(thermal.availableCPUs ?? 0) CPUs") { DispatchQueue.main.async { SettingsWindow.show(tab: .monitor) } }
-        }
-        Divider()
-        Picker(selection: Binding(get: { outputs.defaultID }, set: { id in
-            if let d = outputs.devices.first(where: { $0.id == id }) { outputs.select(d) }
-        })) {
-            ForEach(outputs.devices) { Text($0.name).tag($0.id) }
-        } label: {
-            Text("Output: \(outputs.current?.name ?? "—")")
-        }
-        Button("Volume Mixer…") { DispatchQueue.main.async { MixerPanel.show() } }
-        Divider()
-        Button("Settings…") { DispatchQueue.main.async { SettingsWindow.show(tab: nil) } }.keyboardShortcut(",")
-        Button("Quit Cool Tools") { NSApp.terminate(nil) }.keyboardShortcut("q")
     }
 }
 
