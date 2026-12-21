@@ -674,6 +674,7 @@ private struct MoreHint: View {
 private struct ClipRow: View {
     let clip: Clip
     @State private var hovering = false
+    @State private var copiedByDoubleClick = 0
     @State private var revealed = false
 
     var body: some View {
@@ -686,8 +687,8 @@ private struct ClipRow: View {
                 .background(hovering ? Color.white.opacity(0.08) : .clear, in: .rect(cornerRadius: 7))
                 .contentShape(.rect)
                 .onHover { hovering = $0 }
-                .onTapGesture(count: 2) { Shelf.shared.copy(clip) }
-            CopyButton(size: 20) { done in Shelf.shared.copy(clip, done: done) }
+                .onTapGesture(count: 2) { Shelf.shared.copy(clip) { copiedByDoubleClick += 1 } }
+            CopyButton(size: 20, trigger: copiedByDoubleClick) { done in Shelf.shared.copy(clip, done: done) }
             RowButton(symbol: "xmark", help: "Remove") { Shelf.shared.delete(clip) }
         }
         .padding(.leading, 2)
@@ -871,6 +872,13 @@ private final class FileDragView: NSView, NSDraggingSource {
 
     override func mouseExited(with event: NSEvent) { hover(false) }
 
+    /// Swipes and the wheel belong to the file list, not to the card.
+    override func scrollWheel(with event: NSEvent) {
+        var view = superview
+        while let v = view, !(v is NSScrollView) { view = v.superview }
+        if let scroll = view as? NSScrollView { scroll.scrollWheel(with: event) } else { super.scrollWheel(with: event) }
+    }
+
     required init?(coder: NSCoder) { fatalError() }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -907,16 +915,20 @@ private final class FileDragView: NSView, NSDraggingSource {
 private struct CopyButton: View {
     let size: CGFloat
     var card = false
+    /// Bumped by the row when it copied by itself (double-click): plays the same check.
+    var trigger = 0
     let action: (_ done: @escaping () -> Void) -> Void
     @State private var hovering = false
     @State private var copied = false
 
+    private func confirm() {
+        withAnimation(.snappy) { copied = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { withAnimation(.snappy) { copied = false } }
+    }
+
     var body: some View {
         Button {
-            action {
-                withAnimation(.snappy) { copied = true }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { withAnimation(.snappy) { copied = false } }
-            }
+            action { confirm() }
         } label: {
             Image(systemName: copied ? "checkmark" : "doc.on.doc.fill")
                 .contentTransition(.symbolEffect(.replace))
@@ -930,6 +942,7 @@ private struct CopyButton: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
+        .onChange(of: trigger) { confirm() }
         .help("Copy")
     }
 }
