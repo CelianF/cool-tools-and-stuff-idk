@@ -158,6 +158,7 @@ final class AppSettings {
     var screenTextHoldCommand: Bool { didSet { store.set(screenTextHoldCommand, forKey: "screenTextHoldCommand") } }
     var instantQuit: Bool { didSet { store.set(instantQuit, forKey: "instantQuit") } }
     var shelfEnabled: Bool { didSet { store.set(shelfEnabled, forKey: "shelfEnabled") } }
+    var shelfSecretAuth: Bool { didSet { store.set(shelfSecretAuth, forKey: "shelfSecretAuth") } }
     var heicTrashOriginals: Bool { didSet { store.set(heicTrashOriginals, forKey: "heicTrashOriginals") } }
     var heicRevealInFinder: Bool { didSet { store.set(heicRevealInFinder, forKey: "heicRevealInFinder") } }
 
@@ -170,7 +171,7 @@ final class AppSettings {
             "thermalInMenuBar": false, "menuBarCPU": false, "menuBarMemory": false, "thermalFahrenheit": false, "thermalInterval": 2.0, "thermalAlert": true,
             "cornersEnabled": true, "cornerRadius": 10.0, "cornerContinuous": true, "cornersTop": true, "cornersBottom": true,
             "cornerDisplays": CornerDisplays.all.rawValue, "cornersHiddenInScreenshots": true,
-            "heicTrashOriginals": false, "finderCutPaste": true, "instantQuit": true, "screenTextHoldCommand": true, "shelfEnabled": true, "heicRevealInFinder": true,
+            "heicTrashOriginals": false, "finderCutPaste": true, "instantQuit": true, "screenTextHoldCommand": true, "shelfEnabled": true, "shelfSecretAuth": true, "heicRevealInFinder": true,
         ])
         // Keep the user's bindings across versions: drop actions that no longer exist, add new ones with their defaults.
         let saved = Self.decodeHotkeys(store.data(forKey: "hotkeys"))
@@ -206,6 +207,7 @@ final class AppSettings {
         instantQuit = store.bool(forKey: "instantQuit")
         screenTextHoldCommand = store.bool(forKey: "screenTextHoldCommand")
         shelfEnabled = store.bool(forKey: "shelfEnabled")
+        shelfSecretAuth = store.bool(forKey: "shelfSecretAuth")
         newFileTypes = store.stringArray(forKey: "newFileTypes") ?? FinderNewFile.builtIn.map(\.ext)
         heicRevealInFinder = store.bool(forKey: "heicRevealInFinder")
     }

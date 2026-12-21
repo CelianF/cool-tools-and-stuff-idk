@@ -1,18 +1,33 @@
 import AppKit
+import CryptoKit
+import LocalAuthentication
 import Observation
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// A file shelf that lives in the notch. Drag files toward the notch and it springs open to take
-/// them; closed, it's just the notch with a tray icon and the number of files on its sides. Hover it
-/// to open it again and drag the files anywhere. On a Mac without a notch it sits at the top centre.
+/// A shelf that lives in the notch, for files and for things you paste.
+/// - Drag files toward the notch: it springs open to take them. Drag one out and drop it somewhere,
+///   and it leaves the shelf.
+/// - With the pointer on the notch (or on the open shelf), ⌘V keeps what's on the clipboard; a
+///   click on the notch opens the shelf with a Paste button.
+/// - Closed, it's the notch with a tray icon and the number of items; hover it to see them, each
+///   with Copy and Delete.
+/// Pasted things are kept encrypted (AES-GCM, key in the login keychain); passwords show as dots,
+/// need Touch ID to be shown or copied, and are wiped from the clipboard after 90 s. The shelf
+/// never appears in screenshots or screen sharing. On a Mac without a notch it sits at the top centre.
 @Observable
 final class Shelf {
     static let shared = Shelf()
 
     private(set) var items: [URL] = []
+    private(set) var clips: [Clip] = []
     private(set) var isOpen = false
     fileprivate(set) var targeted = false
+    /// Bumped on each paste, for a little bounce.
+    fileprivate(set) var pasted = 0
+
+    var isEmpty: Bool { items.isEmpty && clips.isEmpty }
+    var count: Int { items.count + clips.count }
 
     @ObservationIgnored private var panel: NSPanel?
     @ObservationIgnored private var monitors: [Any] = []
@@ -20,11 +35,14 @@ final class Shelf {
     @ObservationIgnored private var closeWork: DispatchWorkItem?
     @ObservationIgnored private var hideWork: DispatchWorkItem?
     @ObservationIgnored private var dropping = false
+    /// Keeps the shelf open while Touch ID is asked.
+    @ObservationIgnored fileprivate var pinned = false
 
-    static let openWidth: CGFloat = 460
-    static let openBody: CGFloat = 112
+    static let openWidth: CGFloat = 520
+    static let openBody: CGFloat = 116
     /// How far the closed shelf's icon and count stick out on each side of the notch.
     static let earWidth: CGFloat = 34
+    static let maxClips = 50
 
     // Springs: open with a little overshoot, close almost without (the same feel as QuartzNotch).
     static let openAnimation: Animation = .spring(duration: 0.38, bounce: 0.18, blendDuration: 0.1)
@@ -34,6 +52,7 @@ final class Shelf {
         items = (UserDefaults.standard.stringArray(forKey: "shelfItems") ?? [])
             .map { URL(fileURLWithPath: $0) }
             .filter { FileManager.default.fileExists(atPath: $0.path) }
+        clips = ClipVault.load()
     }
 
     func update() {
@@ -44,7 +63,7 @@ final class Shelf {
             panel?.orderOut(nil)
             return
         }
-        let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .leftMouseUp]
+        let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .leftMouseUp, .leftMouseDown]
         if let global = NSEvent.addGlobalMonitorForEvents(matching: events, handler: { [weak self] in self?.track($0) }) {
             monitors.append(global)
         }
@@ -57,26 +76,131 @@ final class Shelf {
         showClosedIfNeeded()
     }
 
-    // MARK: Items
+    // MARK: Files
 
     func add(_ urls: [URL]) {
         items.append(contentsOf: urls.filter { $0.isFileURL && !items.contains($0) })
-        save()
+        saveItems()
     }
 
     func remove(_ url: URL) {
-        items.removeAll { $0 == url }
-        save()
-        if items.isEmpty { close() }
+        withAnimation(.snappy) { items.removeAll { $0 == url } }
+        saveItems()
+        closeIfEmpty()
     }
 
     func clear() {
         items = []
-        save()
+        clips = []
+        saveItems()
+        ClipVault.save(clips)
         close()
     }
 
-    private func save() { UserDefaults.standard.set(items.map(\.path), forKey: "shelfItems") }
+    private func saveItems() { UserDefaults.standard.set(items.map(\.path), forKey: "shelfItems") }
+
+    /// Files moved or deleted since they were shelved go away.
+    private func pruneMissing() {
+        let present = items.filter { FileManager.default.fileExists(atPath: $0.path) }
+        if present != items { items = present; saveItems() }
+    }
+
+    // MARK: Clipboard
+
+    /// Keeps what's on the clipboard: files go with the files, text and images into the history.
+    @discardableResult
+    func pasteClipboard() -> Bool {
+        let pb = NSPasteboard.general
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
+            withAnimation(.snappy) { add(urls) }
+        } else if let text = pb.string(forType: .string), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let concealed = pb.types?.contains(.concealed) == true
+            insert(Clip(kind: .text, text: text, secret: concealed || Clip.looksLikePassword(text)))
+        } else if let png = Self.pngData(from: pb), png.count < 25_000_000 {
+            insert(Clip(kind: .image, image: png))
+        } else {
+            NSSound.beep()
+            return false
+        }
+        pasted += 1
+        open()
+        if !pointerOnShelf { scheduleClose(after: 1.2) }
+        return true
+    }
+
+    private func insert(_ clip: Clip) {
+        withAnimation(.snappy) {
+            // The same thing pasted again moves to the front instead of appearing twice.
+            clips.removeAll { $0.kind == clip.kind && $0.text == clip.text && $0.image == clip.image }
+            clips.insert(clip, at: 0)
+            if clips.count > Self.maxClips { clips.removeLast(clips.count - Self.maxClips) }
+        }
+        ClipVault.save(clips)
+    }
+
+    func delete(_ clip: Clip) {
+        withAnimation(.snappy) { clips.removeAll { $0.id == clip.id } }
+        ClipVault.save(clips)
+        closeIfEmpty()
+    }
+
+    func toggleSecret(_ clip: Clip) {
+        guard let i = clips.firstIndex(where: { $0.id == clip.id }) else { return }
+        clips[i].secret.toggle()
+        ClipVault.save(clips)
+    }
+
+    func copy(_ clip: Clip) {
+        let write = {
+            let pb = NSPasteboard.general
+            pb.clearContents()
+            switch clip.kind {
+            case .text:
+                pb.setString(clip.text ?? "", forType: .string)
+            case .image:
+                if let data = clip.image { pb.setData(data, forType: .png) }
+            }
+            if clip.secret {
+                // Clipboard managers skip these (nspasteboard.org); and the password doesn't linger.
+                pb.setData(Data(), forType: .concealed)
+                pb.setData(Data(), forType: .transient)
+                let count = pb.changeCount
+                DispatchQueue.main.asyncAfter(deadline: .now() + 90) {
+                    if pb.changeCount == count { pb.clearContents() }
+                }
+            }
+            HUD.show(symbol: clip.secret ? "lock.fill" : "doc.on.clipboard.fill",
+                     title: clip.secret ? "Password copied · cleared in 90 s" : "Copied")
+        }
+        clip.secret ? SecretGate.unlock("copy a password from the shelf", then: write) : write()
+    }
+
+    func copy(_ url: URL) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects([url as NSURL])
+        HUD.show(symbol: "doc.on.clipboard.fill", title: "Copied \(url.lastPathComponent)")
+    }
+
+    private static func pngData(from pb: NSPasteboard) -> Data? {
+        if let png = pb.data(forType: .png) { return png }
+        guard let image = NSImage(pasteboard: pb), let tiff = image.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff) else { return nil }
+        return rep.representation(using: .png, properties: [:])
+    }
+
+    /// ⌘V with the pointer on the notch or the open shelf. Called from the key tap (main run loop).
+    func handlePaste(_ key: UInt16, _ mods: KeyCombo.Modifiers, isRepeat: Bool) -> Bool {
+        guard AppSettings.shared.shelfEnabled, mods == .command, pointerOnShelf,
+              KeyNames.character(for: key) == "v" else { return false }
+        if !isRepeat { DispatchQueue.main.async { self.pasteClipboard() } }
+        return true
+    }
+
+    private var pointerOnShelf: Bool {
+        let location = NSEvent.mouseLocation
+        return notch.insetBy(dx: -Self.earWidth - 6, dy: -4).contains(location)
+            || (isOpen && openRect.insetBy(dx: -8, dy: -8).contains(location))
+    }
 
     // MARK: Geometry
 
@@ -108,7 +232,7 @@ final class Shelf {
         return NSRect(x: n.midX - Self.openWidth / 2, y: n.maxY - height, width: Self.openWidth, height: height)
     }
 
-    private var closedRect: NSRect { notch.insetBy(dx: items.isEmpty ? 0 : -Self.earWidth, dy: 0) }
+    private var closedRect: NSRect { notch.insetBy(dx: isEmpty ? 0 : -Self.earWidth, dy: 0) }
 
     // MARK: Opening and closing
 
@@ -116,11 +240,14 @@ final class Shelf {
         let location = NSEvent.mouseLocation
         let drag = NSPasteboard(name: .drag)
         switch event.type {
+        case .leftMouseDown:
+            // A click on the notch opens the shelf, even empty, to paste.
+            if !isOpen, notch.insetBy(dx: -4, dy: -2).contains(location) { open() }
         case .leftMouseUp:
             dragCountAtRest = drag.changeCount
             if dropping {
                 dropping = false
-                scheduleClose(after: items.isEmpty ? 0.1 : 0.8)
+                scheduleClose(after: isEmpty ? 0.1 : 0.8)
             }
         case .leftMouseDragged:
             let draggingFiles = drag.changeCount != dragCountAtRest
@@ -129,12 +256,12 @@ final class Shelf {
             if notch.insetBy(dx: -140, dy: -90).contains(location) || (isOpen && openRect.insetBy(dx: -24, dy: -24).contains(location)) {
                 dropping = true
                 open()
-            } else if dropping {
+            } else if dropping || isOpen {
                 dropping = false
                 scheduleClose(after: 0.15)
             }
         default:
-            if !items.isEmpty, closedRect.insetBy(dx: -4, dy: -2).contains(location) {
+            if !isEmpty, closedRect.insetBy(dx: -4, dy: -2).contains(location) {
                 open()
             } else if isOpen, !openRect.insetBy(dx: -18, dy: -18).contains(location) {
                 scheduleClose(after: 0.3)
@@ -144,6 +271,12 @@ final class Shelf {
         }
     }
 
+    /// A drag that started on the shelf is over.
+    fileprivate func dragEnded() {
+        dragCountAtRest = NSPasteboard(name: .drag).changeCount
+        dropping = false
+    }
+
     private func open() {
         closeWork?.cancel()
         hideWork?.cancel()
@@ -151,6 +284,7 @@ final class Shelf {
         p.ignoresMouseEvents = false
         if !p.isVisible { p.orderFrontRegardless() }
         guard !isOpen else { return }
+        pruneMissing()
         withAnimation(Self.openAnimation) { isOpen = true }
     }
 
@@ -161,19 +295,23 @@ final class Shelf {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
+    private func closeIfEmpty() {
+        if isEmpty, !pointerOnShelf { close() }
+    }
+
     private func close() {
-        guard !targeted else { return }
+        guard !targeted, !pinned else { return }
         if isOpen { withAnimation(Self.closeAnimation) { isOpen = false } }
         // Closed, the panel lets every click through to the menu bar under it.
         panel?.ignoresMouseEvents = true
         showClosedIfNeeded()
     }
 
-    /// With files on it the closed shelf stays visible (icon + count); empty, it goes away once the
+    /// With things on it the closed shelf stays visible (icon + count); empty, it goes away once the
     /// closing animation is over.
     private func showClosedIfNeeded() {
         hideWork?.cancel()
-        if !items.isEmpty, AppSettings.shared.shelfEnabled {
+        if !isEmpty, AppSettings.shared.shelfEnabled {
             let p = ensurePanel()
             p.ignoresMouseEvents = !isOpen
             if !p.isVisible { p.orderFrontRegardless() }
@@ -194,6 +332,8 @@ final class Shelf {
         p.backgroundColor = .clear
         p.hasShadow = false
         p.ignoresMouseEvents = true
+        // Never in screenshots, recordings or screen sharing: it may show what you pasted.
+        p.sharingType = .none
         // Above the menu bar, so the shelf grows out of the notch.
         p.level = NSWindow.Level(Int(CGWindowLevelForKey(.mainMenuWindow)) + 2)
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
@@ -206,6 +346,98 @@ final class Shelf {
     fileprivate func setTargeted(_ value: Bool) {
         targeted = value
         if value { closeWork?.cancel() }
+    }
+}
+
+extension NSPasteboard.PasteboardType {
+    /// nspasteboard.org markers: set by password managers, honoured by clipboard managers.
+    static let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
+    static let transient = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
+}
+
+// MARK: - Clips
+
+struct Clip: Codable, Identifiable, Equatable {
+    enum Kind: String, Codable { case text, image }
+    var id = UUID()
+    var date = Date()
+    let kind: Kind
+    var text: String?
+    var image: Data?
+    var secret = false
+
+    /// One word, 8–128 characters, at least three of: lowercase, uppercase, digits, symbols.
+    static func looksLikePassword(_ s: String) -> Bool {
+        guard (8...128).contains(s.count), !s.contains(where: \.isWhitespace), !s.contains("://") else { return false }
+        let kinds = [s.contains(where: \.isLowercase), s.contains(where: \.isUppercase),
+                     s.contains(where: \.isNumber), s.contains { !$0.isLetter && !$0.isNumber }]
+        return kinds.filter { $0 }.count >= 3
+    }
+}
+
+/// The pasted history, sealed with AES-GCM in Application Support (readable by you only). The key
+/// is a random 256-bit key in the login keychain, usable only while the Mac is unlocked, never synced.
+enum ClipVault {
+    private static let file: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Cool Tools", isDirectory: true).appendingPathComponent("Clipboard.vault")
+    private static let service = "com.celianf.cooltools.shelf"
+
+    static func load() -> [Clip] {
+        guard FileManager.default.fileExists(atPath: file.path), let data = try? Data(contentsOf: file), let key,
+              let box = try? AES.GCM.SealedBox(combined: data), let plain = try? AES.GCM.open(box, using: key) else { return [] }
+        return (try? JSONDecoder().decode([Clip].self, from: plain)) ?? []
+    }
+
+    static func save(_ clips: [Clip]) {
+        guard !clips.isEmpty else {
+            try? FileManager.default.removeItem(at: file)
+            return
+        }
+        guard let key, let plain = try? JSONEncoder().encode(clips),
+              let sealed = try? AES.GCM.seal(plain, using: key).combined else { return }
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? sealed.write(to: file, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+    }
+
+    /// Read once; created the first time. If the keychain refuses (denied), nothing is saved to disk.
+    private static let key: SymmetricKey? = {
+        let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                   kSecAttrService as String: service,
+                                   kSecAttrAccount as String: "vault-key"]
+        var query = base
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var out: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &out)
+        if status == errSecSuccess, let data = out as? Data, data.count == 32 { return SymmetricKey(data: data) }
+        guard status == errSecItemNotFound else { return nil }
+        let key = SymmetricKey(size: .bits256)
+        var add = base
+        add[kSecValueData as String] = key.withUnsafeBytes { Data($0) }
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        add[kSecAttrLabel as String] = "Cool Tools shelf"
+        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess ? key : nil
+    }()
+}
+
+/// Touch ID (or the Mac's password) before a password is shown or copied; good for 5 minutes.
+enum SecretGate {
+    private static var until = Date.distantPast
+
+    static func unlock(_ reason: String, then action: @escaping () -> Void) {
+        guard AppSettings.shared.shelfSecretAuth, Date.now >= until else { return action() }
+        let context = LAContext()
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else { return action() }
+        Shelf.shared.pinned = true
+        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { ok, _ in
+            DispatchQueue.main.async {
+                Shelf.shared.pinned = false
+                guard ok else { return }
+                until = .now + 300
+                action()
+            }
+        }
     }
 }
 
@@ -245,7 +477,7 @@ private struct ShelfView: View {
 
     private var size: CGSize {
         if shelf.isOpen { return CGSize(width: Shelf.openWidth, height: notch.height + Shelf.openBody) }
-        return CGSize(width: notch.width + (shelf.items.isEmpty ? 0 : Shelf.earWidth * 2), height: notch.height)
+        return CGSize(width: notch.width + (shelf.isEmpty ? 0 : Shelf.earWidth * 2), height: notch.height)
     }
 
     var body: some View {
@@ -260,7 +492,7 @@ private struct ShelfView: View {
                     .transition(.asymmetric(insertion: .opacity.combined(with: .scale(scale: 0.92, anchor: .top))
                                                 .animation(Shelf.openAnimation.delay(0.05)),
                                             removal: .opacity.animation(.easeOut(duration: 0.12))))
-            } else if !shelf.items.isEmpty {
+            } else if !shelf.isEmpty {
                 closedContent
                     .frame(width: size.width, height: notch.height)
                     .transition(.opacity)
@@ -275,92 +507,268 @@ private struct ShelfView: View {
         .environment(\.colorScheme, .dark)
     }
 
-    /// Closed: a tray on the left of the notch, the file count on the right.
+    /// Closed: a tray on the left of the notch, the item count on the right.
     private var closedContent: some View {
         HStack(spacing: 0) {
             Image(systemName: "tray.full.fill")
                 .font(.system(size: 12, weight: .semibold))
                 .frame(width: Shelf.earWidth)
             Spacer(minLength: 0)
-            Text("\(shelf.items.count)")
+            Text("\(shelf.count)")
                 .font(.system(size: 12, weight: .bold, design: .rounded)).monospacedDigit()
                 .contentTransition(.numericText())
                 .frame(width: Shelf.earWidth)
         }
         .foregroundStyle(.white.opacity(0.9))
-        .animation(.snappy, value: shelf.items.count)
+        .animation(.snappy, value: shelf.count)
     }
 
-    @ViewBuilder private var openContent: some View {
-        if shelf.items.isEmpty {
-            VStack(spacing: 6) {
-                Image(systemName: "tray.and.arrow.down.fill").font(.system(size: 24))
-                    .symbolEffect(.bounce, value: shelf.targeted)
-                Text("Drop files on the shelf").font(.callout.weight(.medium))
-            }
-            .foregroundStyle(.white.opacity(shelf.targeted ? 1 : 0.7))
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            HStack(spacing: 0) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(shelf.items, id: \.self) { url in
-                            ShelfItem(url: url).transition(.scale.combined(with: .opacity))
-                        }
+    private var openContent: some View {
+        HStack(spacing: 0) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    PasteCard()
+                    ForEach(shelf.items, id: \.self) { url in
+                        FileCard(url: url).transition(.scale.combined(with: .opacity))
                     }
-                    .padding(.horizontal, 12)
-                    .animation(.snappy, value: shelf.items)
+                    if !shelf.items.isEmpty, !shelf.clips.isEmpty {
+                        Rectangle().fill(.white.opacity(0.15)).frame(width: 1, height: 60)
+                    }
+                    ForEach(shelf.clips) { clip in
+                        ClipCard(clip: clip).transition(.scale.combined(with: .opacity))
+                    }
                 }
-                VStack {
-                    Text("\(shelf.items.count)").font(.caption.weight(.bold)).monospacedDigit()
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6) // room for the hover buttons
+            }
+            if !shelf.isEmpty {
+                VStack(spacing: 6) {
+                    Text("\(shelf.count)").font(.caption.weight(.bold)).monospacedDigit()
                     Button { shelf.clear() } label: {
-                        Image(systemName: "xmark.circle.fill").font(.system(size: 15)).foregroundStyle(.white.opacity(0.5))
+                        Image(systemName: "trash.circle.fill").font(.system(size: 22)).foregroundStyle(.white.opacity(0.5))
                     }
                     .buttonStyle(.plain)
-                    .help("Clear the shelf")
+                    .help("Remove everything from the shelf")
                 }
                 .foregroundStyle(.white.opacity(0.6))
                 .padding(.trailing, 12)
             }
-            .overlay {
-                if shelf.targeted {
-                    RoundedRectangle(cornerRadius: 16).strokeBorder(Color.white.opacity(0.35), style: StrokeStyle(lineWidth: 1.5, dash: [5]))
-                        .padding(6)
-                }
+        }
+        .overlay {
+            if shelf.targeted {
+                RoundedRectangle(cornerRadius: 16).strokeBorder(Color.white.opacity(0.35), style: StrokeStyle(lineWidth: 1.5, dash: [5]))
+                    .padding(6)
             }
         }
     }
 }
 
-private struct ShelfItem: View {
-    let url: URL
+/// The first card: click it (or press ⌘V over the shelf) to keep what's on the clipboard.
+private struct PasteCard: View {
+    @State private var hovering = false
+    private let shelf = Shelf.shared
+
+    var body: some View {
+        Button { shelf.pasteClipboard() } label: {
+            VStack(spacing: 6) {
+                Image(systemName: shelf.targeted ? "tray.and.arrow.down.fill" : "doc.on.clipboard")
+                    .font(.system(size: 24))
+                    .symbolEffect(.bounce, value: shelf.pasted)
+                    .frame(width: 64, height: 46)
+                Text(shelf.targeted ? "Drop" : "Paste ⌘V")
+                    .font(.system(size: 10, weight: .semibold))
+            }
+            .foregroundStyle(.white.opacity(hovering ? 1 : 0.7))
+            .frame(width: 78, height: 92)
+            .background(.white.opacity(hovering ? 0.14 : 0.07), in: .rect(cornerRadius: 12))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("Keep what's on the clipboard (⌘V with the pointer on the notch). Drop files here too.")
+    }
+}
+
+/// Shared look: picture on top, a label, and on hover Copy (left) and Delete (right).
+private struct Card<Picture: View>: View {
+    let label: String
+    let help: String
+    let copy: () -> Void
+    let delete: () -> Void
+    @ViewBuilder let picture: Picture
     @State private var hovering = false
 
     var body: some View {
         VStack(spacing: 4) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
-                .resizable().frame(width: 44, height: 44)
-            Text(url.lastPathComponent)
+            picture.frame(width: 64, height: 46)
+            Text(label)
                 .font(.system(size: 10)).lineLimit(2).multilineTextAlignment(.center)
-                .frame(width: 70)
+                .frame(width: 72)
                 .foregroundStyle(.white)
         }
-        .padding(4)
-        .background(hovering ? Color.white.opacity(0.12) : .clear, in: .rect(cornerRadius: 10))
-        .scaleEffect(hovering ? 1.04 : 1)
-        .animation(.snappy(duration: 0.18), value: hovering)
-        .overlay(alignment: .topTrailing) {
-            if hovering {
-                Button { Shelf.shared.remove(url) } label: {
-                    Image(systemName: "minus.circle.fill").foregroundStyle(.white, .gray)
-                }
-                .buttonStyle(.plain)
-            }
+        .padding(.vertical, 6)
+        .frame(width: 78, height: 92)
+        .background(hovering ? Color.white.opacity(0.12) : .clear, in: .rect(cornerRadius: 12))
+        .overlay(alignment: .topLeading) {
+            if hovering { CardButton(symbol: "doc.on.doc.fill", help: "Copy", action: copy).offset(x: -5, y: -5) }
         }
+        .overlay(alignment: .topTrailing) {
+            if hovering { CardButton(symbol: "xmark", help: "Remove from the shelf", action: delete).offset(x: 5, y: -5) }
+        }
+        .animation(.snappy(duration: 0.18), value: hovering)
         .onHover { hovering = $0 }
-        .onTapGesture(count: 2) { NSWorkspace.shared.open(url) }
-        .onDrag { NSItemProvider(contentsOf: url) ?? NSItemProvider() }
-        .help(url.path)
+        .help(help)
     }
 }
 
+private struct CardButton: View {
+    let symbol: String
+    let help: String
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 26, height: 26)
+                .background(Color(white: hovering ? 0.45 : 0.3), in: .circle)
+                .overlay(Circle().strokeBorder(.black.opacity(0.6), lineWidth: 1.5))
+                .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(help)
+        .transition(.scale(scale: 0.6).combined(with: .opacity))
+    }
+}
+
+private struct FileCard: View {
+    let url: URL
+
+    var body: some View {
+        Card(label: url.lastPathComponent, help: url.path,
+             copy: { Shelf.shared.copy(url) }, delete: { Shelf.shared.remove(url) }) {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+                .resizable().frame(width: 46, height: 46)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // Drag it out; dropped somewhere, it leaves the shelf. Double-click opens it.
+                .overlay(FileDragSource(url: url))
+        }
+    }
+}
+
+private struct ClipCard: View {
+    let clip: Clip
+    @State private var revealed = false
+
+    private var label: String {
+        switch clip.kind {
+        case .image: "Image"
+        case .text: clip.secret ? "Password" : "Text"
+        }
+    }
+
+    var body: some View {
+        Card(label: label, help: "Pasted \(clip.date.formatted(date: .abbreviated, time: .shortened)) · double-click to copy · right-click for more",
+             copy: { Shelf.shared.copy(clip) }, delete: { Shelf.shared.delete(clip) }) {
+            picture
+                .frame(width: 64, height: 46)
+                .background(.white.opacity(0.08), in: .rect(cornerRadius: 8))
+                .clipShape(.rect(cornerRadius: 8))
+                .contentShape(.rect)
+                .onTapGesture(count: 2) { Shelf.shared.copy(clip) }
+        }
+        .contextMenu {
+            Button("Copy") { Shelf.shared.copy(clip) }
+            if clip.kind == .text {
+                if clip.secret { Button("Show for 10 Seconds") { reveal() } }
+                Button(clip.secret ? "Not a Password" : "Treat as a Password") { Shelf.shared.toggleSecret(clip) }
+            }
+            Divider()
+            Button("Remove", role: .destructive) { Shelf.shared.delete(clip) }
+        }
+    }
+
+    @ViewBuilder private var picture: some View {
+        switch clip.kind {
+        case .image:
+            if let data = clip.image, let image = NSImage(data: data) {
+                Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
+            }
+        case .text:
+            if clip.secret, !revealed {
+                VStack(spacing: 3) {
+                    Image(systemName: "lock.fill").font(.system(size: 13))
+                    Text("••••••••").font(.system(size: 11, weight: .bold))
+                }
+                .foregroundStyle(.white.opacity(0.8))
+            } else {
+                Text(clip.text ?? "")
+                    .font(.system(size: 8.5, design: clip.secret ? .monospaced : .default))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .lineLimit(4)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .padding(4)
+            }
+        }
+    }
+
+    private func reveal() {
+        SecretGate.unlock("show a password from the shelf") {
+            revealed = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10) { revealed = false }
+        }
+    }
+}
+
+// MARK: - Dragging files out
+
+/// An AppKit drag source, because SwiftUI's onDrag can't tell whether the drop happened: here a
+/// file dropped anywhere outside the shelf leaves it.
+private struct FileDragSource: NSViewRepresentable {
+    let url: URL
+    func makeNSView(context: Context) -> FileDragView { FileDragView(url: url) }
+    func updateNSView(_ view: FileDragView, context: Context) { view.url = url }
+}
+
+private final class FileDragView: NSView, NSDraggingSource {
+    var url: URL
+    private var down: NSEvent?
+
+    init(url: URL) {
+        self.url = url
+        super.init(frame: .zero)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2 { NSWorkspace.shared.open(url); down = nil; return }
+        down = event
+    }
+
+    override func mouseUp(with event: NSEvent) { down = nil }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let down else { return }
+        self.down = nil
+        let item = NSDraggingItem(pasteboardWriter: url as NSURL)
+        let icon = NSWorkspace.shared.icon(forFile: url.path)
+        let p = convert(down.locationInWindow, from: nil)
+        item.setDraggingFrame(NSRect(x: p.x - 23, y: p.y - 23, width: 46, height: 46), contents: icon)
+        beginDraggingSession(with: [item], event: down, source: self)
+    }
+
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        context == .outsideApplication ? [.copy, .move, .generic, .link] : []
+    }
+
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        Shelf.shared.dragEnded()
+        if operation != [] { Shelf.shared.remove(url) }
+    }
+}

@@ -35,7 +35,7 @@ And a few from [Vorssaint](https://github.com/vorssaint/vorssaint-utils), rewrit
   shell or Swift. A Finder Sync extension (Contents/PlugIns) asks the app to create it, then renames it.
 - **Volume mixer** — the menu has a row per app that plays; *Volume Mixer…* shows each app that plays
   with play/pause and its own volume, 0–200 %, through Core Audio process taps (no driver; needs System Audio Recording).
-- **Notch shelf** — drag files toward the notch to park them, hover the notch to drag them back out.
+- **Notch shelf** — drag files toward the notch to park them, hover the notch to drag them back out (a file dropped somewhere leaves the shelf). Pointer on the notch + ⌘V (or click the notch, then Paste) keeps what's on the clipboard: a history with Copy and Delete, stored encrypted, passwords hidden behind Touch ID and cleared from the clipboard after 90 s.
 - **Copy text from screen** — tap ⌘ then hold it: the whole screen's text becomes selectable like a PDF (drag, double-click a word, triple-click a line, ⌘A), then C. Vision OCR, on device; needs Screen
   Recording.
 

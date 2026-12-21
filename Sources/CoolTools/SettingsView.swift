@@ -572,10 +572,18 @@ private struct ShelfPane: View {
             Section {
                 Toggle("File shelf in the notch", isOn: $settings.shelfEnabled)
                     .onChange(of: settings.shelfEnabled) { shelf.update() }
-                LabeledContent("On the shelf", value: "\(shelf.items.count) item\(shelf.items.count == 1 ? "" : "s")")
-                Button("Clear the Shelf") { shelf.clear() }.disabled(shelf.items.isEmpty)
+                LabeledContent("On the shelf", value: "\(shelf.items.count) file\(shelf.items.count == 1 ? "" : "s"), \(shelf.clips.count) pasted")
+                Button("Clear the Shelf") { shelf.clear() }.disabled(shelf.isEmpty)
             } footer: {
-                Text("Drag files toward the notch: the shelf opens to take them. Hover the notch to see them again, drag them out anywhere, double-click to open. Without a notch it sits at the top centre of the screen.")
+                Text("Drag files toward the notch: the shelf opens to take them. Hover the notch to see them again; drag one out and drop it somewhere and it leaves the shelf. Without a notch it sits at the top centre of the screen.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
+                Toggle("Ask for Touch ID before showing or copying a password", isOn: $settings.shelfSecretAuth)
+            } header: {
+                Text("Clipboard")
+            } footer: {
+                Text("Pointer on the notch, ⌘V: what's on the clipboard goes on the shelf (or click the notch, then Paste). Text and images are kept encrypted on this Mac, with the key in your keychain. Passwords (from a password manager, or that look like one) show as dots and are cleared from the clipboard 90 s after you copy them. The shelf never shows in screenshots or screen sharing.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
