@@ -39,7 +39,13 @@ APP_ENT=Resources/CoolTools.entitlements
 EXT_ENT=Resources/FinderExtension/FinderExtension.entitlements
 TEAM=""
 if [[ -n "${IDENTITY:-}" ]]; then
-  TEAM="$(security find-certificate -c "$IDENTITY" -p ${CODESIGN_KEYCHAIN:+"$CODESIGN_KEYCHAIN"} 2>/dev/null \
+  # The identity may be a SHA-1 fingerprint (release.sh): look its name up for find-certificate.
+  CERT_NAME="$IDENTITY"
+  if [[ "$IDENTITY" =~ ^[0-9A-F]{40}$ ]]; then
+    CERT_NAME="$(security find-identity -v -p codesigning ${CODESIGN_KEYCHAIN:+"$CODESIGN_KEYCHAIN"} \
+      | awk -v h="$IDENTITY" -F'"' '$0 ~ h {print $2; exit}')"
+  fi
+  TEAM="$(security find-certificate -c "$CERT_NAME" -p ${CODESIGN_KEYCHAIN:+"$CODESIGN_KEYCHAIN"} 2>/dev/null \
     | openssl x509 -noout -subject -nameopt multiline 2>/dev/null | awk -F' = ' '/organizationalUnitName/ {print $2; exit}')"
 fi
 if [[ -n "$TEAM" ]]; then

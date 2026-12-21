@@ -71,7 +71,13 @@ if [[ "$MODE" != "--dev" ]]; then
 fi
 ditto -c -k --keepParent "$APP" "$ZIP"
 
-NOTES="Download **Cool-Tools-$VERSION.zip**, unzip, and move **Cool Tools.app** to Applications.
+# This version's section of CHANGELOG.md, without its heading, goes first.
+CHANGES="$(awk -v v="## $VERSION" 'index($0, v) == 1 {on=1; next} /^## / {on=0} on' CHANGELOG.md 2>/dev/null | sed -e '/./,$!d')"
+NOTES="${CHANGES:+$CHANGES
+
+### Install
+
+}Download **Cool-Tools-$VERSION.zip**, unzip, and move **Cool Tools.app** to Applications.
 On first launch, allow it in System Settings → Privacy & Security → Accessibility."
 [[ "$MODE" == "--dev" ]] && NOTES+="
 
