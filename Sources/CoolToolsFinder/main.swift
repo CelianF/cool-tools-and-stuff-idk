@@ -24,34 +24,10 @@ final class CoolToolsFinderSync: FIFinderSync {
         return list
     }
 
-    /// Finder doesn't tint extension menu images itself, so a template symbol would stay black in
-    /// dark mode: draw it in the menu's text colour for the current appearance instead.
-    private static func icon(_ symbol: String) -> NSImage? {
-        guard let base = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) else { return nil }
-        let dark = UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark"
-        let color: NSColor = dark ? .white : .black
-        let image = NSImage(size: base.size, flipped: false) { rect in
-            base.draw(in: rect)
-            color.set()
-            rect.fill(using: .sourceAtop)
-            return true
-        }
-        return image
-    }
-
-    override init() {
-        super.init()
-        var dirs: Set<URL> = [URL(fileURLWithPath: "/")]
-        let volumes = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: nil, options: [.skipHiddenVolumes]) ?? []
-        dirs.formUnion(volumes)
-        FIFinderSyncController.default().directoryURLs = dirs
-    }
-
     override func menu(for menuKind: FIMenuKind) -> NSMenu? {
         guard menuKind == .contextualMenuForContainer || menuKind == .contextualMenuForItems else { return nil }
         let menu = NSMenu(title: "")
         let newFile = NSMenuItem(title: "New File", action: nil, keyEquivalent: "")
-        newFile.image = Self.icon("doc.badge.plus")
         let sub = NSMenu(title: "New File")
         entries = Self.chosenEntries
         if entries.isEmpty {
@@ -70,7 +46,6 @@ final class CoolToolsFinderSync: FIFinderSync {
 
         if menuKind == .contextualMenuForItems, !heicSelection().isEmpty {
             let convert = NSMenuItem(title: "Convert to PNG", action: #selector(convertToPNG(_:)), keyEquivalent: "")
-            convert.image = Self.icon("photo.on.rectangle.angled")
             convert.target = self
             menu.addItem(convert)
         }
