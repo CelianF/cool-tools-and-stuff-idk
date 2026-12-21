@@ -45,12 +45,12 @@ final class Shelf {
     static let openWidth: CGFloat = 400
     static let filesHeight: CGFloat = 74
     static let rowHeight: CGFloat = 24
-    static let visibleRows = 4
-    /// The tallest the open body gets: the files, then four lines of history.
+    static let visibleRows = 5
+    /// The tallest the open body gets: the files, then five lines of history.
     static let moreHeight: CGFloat = 0
     static let maxBody: CGFloat = filesHeight + 6 + CGFloat(visibleRows) * rowHeight + 6 + moreHeight + 8
 
-    /// Grows with what's on it: the files box if there are files, then up to four history lines.
+    /// Grows with what's on it: the files box if there are files, then up to five history lines.
     var openBody: CGFloat {
         let files: CGFloat = items.isEmpty && !clips.isEmpty ? 0 : Self.filesHeight
         let rows = min(clips.count, Self.visibleRows)
@@ -749,14 +749,14 @@ private struct ClipList: View {
                                            .init(color: .black.opacity(0.92), location: 0.45),
                                            .init(color: .black, location: 1)],
                                    startPoint: .top, endPoint: .bottom)
-                        .frame(height: 40)
+                        .frame(height: 24)
                     HStack(spacing: 4) {
                         Image(systemName: "chevron.down")
                         Text("\(hiddenBelow)").monospacedDigit()
                     }
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(.white)
-                    .padding(.bottom, 3)
+                    .padding(.bottom, 1)
                 }
                 .allowsHitTesting(false)
                 .transition(.opacity)
