@@ -253,7 +253,12 @@ final class Shelf {
 
     // MARK: Opening and closing
 
+    /// Posted on every pointer event and when the shelf closes: file cards check whether the
+    /// pointer is still on them (AppKit misses exits when cards move or the shelf shrinks).
+    static let pointerChanged = Notification.Name("ShelfPointerChanged")
+
     private func track(_ event: NSEvent) {
+        defer { NotificationCenter.default.post(name: Self.pointerChanged, object: nil) }
         let location = NSEvent.mouseLocation
         let drag = NSPasteboard(name: .drag)
         switch event.type {
@@ -356,6 +361,7 @@ final class Shelf {
     private func close() {
         guard !targeted, !pinned else { return }
         if isOpen { withAnimation(Self.closeAnimation) { isOpen = false } }
+        NotificationCenter.default.post(name: Self.pointerChanged, object: nil)
         // Closed, the panel lets every click through to the menu bar under it.
         panel?.ignoresMouseEvents = true
         showClosedIfNeeded()
@@ -888,6 +894,7 @@ private final class FileDragView: NSView, NSDraggingSource {
 
     private var inside = false
     private var scrollMonitor: Any?
+    private var observer: NSObjectProtocol?
 
     override func mouseEntered(with event: NSEvent) { set(true) }
 
@@ -905,7 +912,12 @@ private final class FileDragView: NSView, NSDraggingSource {
         super.viewDidMoveToWindow()
         if let scrollMonitor { NSEvent.removeMonitor(scrollMonitor) }
         scrollMonitor = nil
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
         guard window != nil else { set(false); return }
+        observer = NotificationCenter.default.addObserver(forName: Shelf.pointerChanged, object: nil, queue: .main) { [weak self] _ in
+            self?.recheck()
+        }
         scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
             DispatchQueue.main.async { self?.recheck() }
             return event
@@ -913,7 +925,7 @@ private final class FileDragView: NSView, NSDraggingSource {
     }
 
     private func recheck() {
-        guard let window else { return }
+        guard let window, Shelf.shared.isOpen else { return set(false) }
         let p = convert(window.mouseLocationOutsideOfEventStream, from: nil)
         set(bounds.insetBy(dx: -3, dy: -3).contains(p))
     }
