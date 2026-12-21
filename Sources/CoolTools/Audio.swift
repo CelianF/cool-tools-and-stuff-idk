@@ -165,7 +165,7 @@ final class VolumeMixer {
     /// When each app last played: a paused app stays in the list for a while so it can be resumed.
     @ObservationIgnored private var lastPlayed: [String: Date] = [:]
     @ObservationIgnored private var override: [String: (playing: Bool, date: Date)] = [:]
-    @ObservationIgnored private var assertsWhilePlaying = Set<String>()
+    @ObservationIgnored private let cpu = CPUWatch()
     @ObservationIgnored private var timer: Timer?
 
     private init() {
@@ -209,19 +209,30 @@ final class VolumeMixer {
 
     private func refresh() {
         let system = AudioObjectID(kAudioObjectSystemObject)
-        var grouped: [String: (processes: [AudioObjectID], running: Bool)] = [:]
+        var grouped: [String: (processes: [AudioObjectID], running: Bool, busyHelper: Bool?)] = [:]
+        var seenPIDs = Set<pid_t>()
         for process in CA.array(system, kAudioHardwarePropertyProcessObjectList) {
             let pid: pid_t = CA.get(process, kAudioProcessPropertyPID, default: 0)
             guard pid != getpid(), let bundleID = Self.owner(of: pid) else { continue }
             let running: UInt32 = CA.get(process, kAudioProcessPropertyIsRunningOutput, default: 0)
-            grouped[bundleID, default: ([], false)].processes.append(process)
-            if running != 0 { grouped[bundleID]!.running = true }
+            grouped[bundleID, default: ([], false, nil)].processes.append(process)
+            guard running != 0 else { continue }
+            grouped[bundleID]!.running = true
+            // A helper process (Safari's WebKit GPU process, a Chrome helper) that plays to a
+            // paused page keeps its output open but stops working: its CPU use tells them apart.
+            if NSRunningApplication(processIdentifier: pid)?.bundleIdentifier != bundleID {
+                seenPIDs.insert(pid)
+                let busy = cpu.isBusy(pid)
+                grouped[bundleID]!.busyHelper = (grouped[bundleID]!.busyHelper ?? false) || busy
+            }
         }
+        cpu.forget(except: seenPIDs)
         let asserting = Self.appsHoldingSleepAssertions()
         let list = grouped.compactMap { id, value -> AudioApp? in
             guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: id).first else { return nil }
             return AudioApp(bundleID: id, name: app.localizedName ?? id, processes: value.processes,
-                            playing: isPlaying(id, running: value.running, asserting: asserting.contains(id)))
+                            playing: isPlaying(id, running: value.running, busyHelper: value.busyHelper,
+                                               asserting: asserting.contains(id)))
         }
         .filter { app in
             if app.playing { lastPlayed[app.bundleID] = .now }
@@ -238,14 +249,14 @@ final class VolumeMixer {
     }
 
     /// Browsers (WebKit, Chromium) keep their audio output open while a video is paused, so "running
-    /// output" alone says nothing. While they really play, though, they hold a sleep assertion
-    /// ("playing audio", "video wake lock"). Once an app has been seen holding one, that becomes its
-    /// truth; other apps go by running output. A click on play/pause wins for a few seconds.
-    private func isPlaying(_ id: String, running: Bool, asserting: Bool) -> Bool {
+    /// output" alone says nothing. For them, the helper that plays must also be using the CPU (or the
+    /// app must hold a "playing" sleep assertion). Other apps go by running output.
+    /// A click on play/pause wins for a few seconds.
+    private func isPlaying(_ id: String, running: Bool, busyHelper: Bool?, asserting: Bool) -> Bool {
         if let o = override[id], Date.now.timeIntervalSince(o.date) < 4 { return o.playing }
-        if asserting { assertsWhilePlaying.insert(id) }
         guard running else { return false }
-        return assertsWhilePlaying.contains(id) ? asserting : true
+        if let busyHelper { return busyHelper || asserting }
+        return true
     }
 
     /// Bundle IDs of apps (helpers folded into their app) holding an idle-sleep assertion.
@@ -416,4 +427,28 @@ private final class Route {
         }
         procID = nil
     }
+}
+
+/// CPU time used by processes between two looks, to tell a playing helper from an idle one.
+private final class CPUWatch {
+    private var last: [pid_t: (ns: UInt64, at: UInt64)] = [:]
+    private let timebase: mach_timebase_info_data_t = { var t = mach_timebase_info_data_t(); mach_timebase_info(&t); return t }()
+
+    /// True when the process used more than 0.5 % of a core since the previous call (true the
+    /// first time, until there's something to compare with).
+    func isBusy(_ pid: pid_t) -> Bool {
+        var info = rusage_info_v2()
+        let ok = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V2, $0) }
+        }
+        guard ok == 0 else { return true }
+        // rusage times are in Mach ticks on Apple silicon.
+        let ns = (info.ri_user_time + info.ri_system_time) * UInt64(timebase.numer) / UInt64(timebase.denom)
+        let now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+        defer { last[pid] = (ns, now) }
+        guard let prev = last[pid], now > prev.at else { return true }
+        return Double(ns &- prev.ns) / Double(now - prev.at) > 0.005
+    }
+
+    func forget(except pids: Set<pid_t>) { last = last.filter { pids.contains($0.key) } }
 }
