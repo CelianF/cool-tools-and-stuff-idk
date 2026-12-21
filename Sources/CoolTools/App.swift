@@ -7,13 +7,23 @@ struct CoolToolsApp: App {
     @Bindable private var settings = AppSettings.shared
     private var caffeine = Caffeine.shared
     private var thermal = Thermal.shared
+    private var stats = SystemStats.shared
+
+    /// What the menu bar shows after the face, e.g. "52°  CPU 12%  RAM 61%".
+    private var menuBarText: String? {
+        var parts: [String] = []
+        if settings.thermalInMenuBar { parts.append(thermal.format(thermal.cpuTemperature)) }
+        if settings.menuBarCPU { parts.append("CPU \(Int((stats.cpu * 100).rounded()))%") }
+        if settings.menuBarMemory { parts.append("RAM \(Int((stats.memoryFraction * 100).rounded()))%") }
+        return parts.isEmpty ? nil : parts.joined(separator: "  ")
+    }
 
     var body: some Scene {
         MenuBarExtra(isInserted: $settings.showMenuBarIcon) {
             MenuContent()
         } label: {
             Image(nsImage: MenuBarIcon.image(awake: caffeine.isActive,
-                                             text: settings.thermalInMenuBar ? thermal.format(thermal.cpuTemperature) : nil,
+                                             text: menuBarText,
                                              hot: thermal.isThrottling))
         }
     }
@@ -59,8 +69,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 private struct MenuContent: View {
     @Bindable private var caffeine = Caffeine.shared
     private let thermal = Thermal.shared
+    private let stats = SystemStats.shared
 
     var body: some View {
+        Section("System") {
+            Text("CPU \(SystemStats.percent(stats.cpu)) · GPU \(SystemStats.percent(stats.gpu))")
+            Text("Memory \(SystemStats.bytes(stats.memoryUsed)) of \(SystemStats.bytes(stats.memoryTotal)) · Pressure \(SystemStats.percent(stats.memoryPressure))")
+            if stats.swapUsed > 0 { Text("Swap \(SystemStats.bytes(stats.swapUsed))") }
+            Text("Network ↓ \(SystemStats.rate(stats.networkDown)) ↑ \(SystemStats.rate(stats.networkUp))")
+            if let free = stats.diskFree { Text("Disk \(SystemStats.bytes(UInt64(free))) free") }
+        }
         Section("Thermal") {
             Text("CPU \(thermal.format(thermal.cpuTemperature)) · Pressure: \(thermal.pressureTitle)")
             if let limit = thermal.speedLimit { Text("Speed limit \(limit) %") }
@@ -112,6 +130,13 @@ enum SelfTest {
         print("accessibility:", AXIsProcessTrusted())
         let thermal = Thermal.shared
         thermal.start()
+        Thread.sleep(forTimeInterval: 1)
+        thermal.start()
+        let st = SystemStats.shared
+        print("cpu:", SystemStats.percent(st.cpu), "gpu:", SystemStats.percent(st.gpu),
+              "memory:", SystemStats.bytes(st.memoryUsed), "/", SystemStats.bytes(st.memoryTotal), "pressure:", SystemStats.percent(st.memoryPressure),
+              "swap:", SystemStats.bytes(st.swapUsed), "net:", SystemStats.rate(st.networkDown), SystemStats.rate(st.networkUp),
+              "disk free:", st.diskFree.map { SystemStats.bytes(UInt64($0)) } ?? "—")
         print("cpu temperature:", thermal.format(thermal.cpuTemperature), "pressure:", thermal.pressureTitle, "sensors:", thermal.sensors.count)
         if CommandLine.arguments.count > 2 {
             let urls = CommandLine.arguments.dropFirst(2).map { URL(fileURLWithPath: $0) }

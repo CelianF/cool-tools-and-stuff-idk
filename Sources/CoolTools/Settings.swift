@@ -131,6 +131,8 @@ final class AppSettings {
     var caffeineBatteryFloor: Int { didSet { store.set(caffeineBatteryFloor, forKey: "caffeineBatteryFloor") } }
 
     var thermalInMenuBar: Bool { didSet { store.set(thermalInMenuBar, forKey: "thermalInMenuBar") } }
+    var menuBarCPU: Bool { didSet { store.set(menuBarCPU, forKey: "menuBarCPU") } }
+    var menuBarMemory: Bool { didSet { store.set(menuBarMemory, forKey: "menuBarMemory") } }
     var thermalFahrenheit: Bool { didSet { store.set(thermalFahrenheit, forKey: "thermalFahrenheit") } }
     var thermalInterval: Double { didSet { store.set(thermalInterval, forKey: "thermalInterval") } }
     var thermalAlert: Bool { didSet { store.set(thermalAlert, forKey: "thermalAlert") } }
@@ -152,7 +154,7 @@ final class AppSettings {
             "emojiPickerEnabled": true, "emojiLanguage": EmojiLanguage.auto.rawValue, "skinTone": 0,
             "capsLockCaffeine": true, "caffeineKeepsDisplayOn": false, "caffeineLidDisplayOff": true, "caffeineLidClosed": true,
             "caffeineBatteryFloor": 15,
-            "thermalInMenuBar": true, "thermalFahrenheit": false, "thermalInterval": 2.0, "thermalAlert": true,
+            "thermalInMenuBar": true, "menuBarCPU": false, "menuBarMemory": false, "thermalFahrenheit": false, "thermalInterval": 2.0, "thermalAlert": true,
             "cornersEnabled": true, "cornerRadius": 10.0, "cornerContinuous": true, "cornersTop": true, "cornersBottom": true,
             "cornerDisplays": CornerDisplays.all.rawValue, "cornersHiddenInScreenshots": true,
             "heicTrashOriginals": false, "heicRevealInFinder": true,
@@ -174,6 +176,8 @@ final class AppSettings {
         caffeineLidClosed = store.bool(forKey: "caffeineLidClosed")
         caffeineBatteryFloor = store.integer(forKey: "caffeineBatteryFloor")
         thermalInMenuBar = store.bool(forKey: "thermalInMenuBar")
+        menuBarCPU = store.bool(forKey: "menuBarCPU")
+        menuBarMemory = store.bool(forKey: "menuBarMemory")
         thermalFahrenheit = store.bool(forKey: "thermalFahrenheit")
         thermalInterval = store.double(forKey: "thermalInterval")
         thermalAlert = store.bool(forKey: "thermalAlert")

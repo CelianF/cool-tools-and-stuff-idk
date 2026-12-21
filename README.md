@@ -17,8 +17,10 @@ A tiny SwiftUI menu bar app that replaces my Karabiner-Elements setup and adds a
 It also does what these apps did, so they don't need to be installed:
 
 - **Hot** — CPU temperature in the menu bar (orange under thermal pressure), thermal pressure, and on
-  Intel the CPU speed limit, scheduler limit and available CPUs. Settings → Thermal has a graph and
+  Intel the CPU speed limit, scheduler limit and available CPUs. Settings → Monitor has a graph and
   every temperature sensor.
+- **System monitor** — CPU, GPU, memory (used, pressure, swap), network and free disk in the menu;
+  CPU and RAM can also go in the menu bar. Settings → Monitor graphs them.
 - **Displaperture** — rounded screen corners: radius, circular or continuous shape, top and/or bottom,
   all / built-in / external displays.
 - **HEIC → PNG** — in Finder, right-click HEIC files or a folder → Services → *Convert to PNG*

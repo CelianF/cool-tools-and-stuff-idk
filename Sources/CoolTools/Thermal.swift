@@ -88,6 +88,7 @@ final class Thermal {
         #if arch(x86_64)
         readPmset()
         #endif
+        SystemStats.shared.sample()
     }
 
     private func pressureChanged() {

@@ -11,7 +11,7 @@ struct SettingsView: View {
             Tab("Shortcuts", systemImage: "keyboard") { ShortcutsPane() }
             Tab("Emoji", systemImage: "face.smiling") { EmojiPane() }
             Tab("Caffeine", systemImage: "cup.and.saucer") { CaffeinePane() }
-            Tab("Thermal", systemImage: "thermometer.medium") { ThermalPane() }
+            Tab("Monitor", systemImage: "gauge.with.dots.needle.50percent") { ThermalPane() }
             Tab("Corners", systemImage: "square.dashed") { CornersPane() }
             Tab("HEIC", systemImage: "photo.on.rectangle.angled") { HEICPane() }
         }
@@ -322,11 +322,38 @@ private struct CaffeinePane: View {
 private struct ThermalPane: View {
     @Bindable private var settings = AppSettings.shared
     private let thermal = Thermal.shared
+    private let stats = SystemStats.shared
 
     var body: some View {
         Form {
+            Section("System") {
+                LabeledContent("CPU", value: SystemStats.percent(stats.cpu))
+                LabeledContent("GPU", value: SystemStats.percent(stats.gpu))
+                LabeledContent("Memory", value: "\(SystemStats.bytes(stats.memoryUsed)) of \(SystemStats.bytes(stats.memoryTotal))")
+                LabeledContent("Memory pressure", value: SystemStats.percent(stats.memoryPressure))
+                LabeledContent("Swap", value: SystemStats.bytes(stats.swapUsed))
+                LabeledContent("Network", value: "↓ \(SystemStats.rate(stats.networkDown))  ↑ \(SystemStats.rate(stats.networkUp))")
+                if let free = stats.diskFree, let total = stats.diskTotal {
+                    LabeledContent("Disk", value: "\(SystemStats.bytes(UInt64(free))) free of \(SystemStats.bytes(UInt64(total)))")
+                }
+                if stats.history.count > 1 {
+                    Chart(stats.history) { s in
+                        LineMark(x: .value("Time", s.date), y: .value("%", s.cpu * 100), series: .value("Series", "CPU"))
+                            .foregroundStyle(by: .value("Series", "CPU"))
+                        if let gpu = s.gpu {
+                            LineMark(x: .value("Time", s.date), y: .value("%", gpu * 100), series: .value("Series", "GPU"))
+                                .foregroundStyle(by: .value("Series", "GPU"))
+                        }
+                        LineMark(x: .value("Time", s.date), y: .value("%", s.memory * 100), series: .value("Series", "Memory"))
+                            .foregroundStyle(by: .value("Series", "Memory"))
+                    }
+                    .chartYScale(domain: 0...100)
+                    .chartXAxis(.hidden)
+                    .frame(height: 120)
+                }
+            }
             Section {
-                LabeledContent("CPU") {
+                LabeledContent("CPU temperature") {
                     Text(thermal.format(thermal.cpuTemperature)).monospacedDigit()
                         .foregroundStyle(thermal.isThrottling ? .orange : .primary)
                 }
@@ -352,6 +379,8 @@ private struct ThermalPane: View {
             }
             Section("Options") {
                 Toggle("Show the CPU temperature in the menu bar", isOn: $settings.thermalInMenuBar)
+                Toggle("Show CPU usage in the menu bar", isOn: $settings.menuBarCPU)
+                Toggle("Show memory usage in the menu bar", isOn: $settings.menuBarMemory)
                 Toggle("Alert when thermal pressure gets serious", isOn: $settings.thermalAlert)
                 Picker("Unit", selection: $settings.thermalFahrenheit) {
                     Text("°C").tag(false)
