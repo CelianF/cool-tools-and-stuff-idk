@@ -2,21 +2,34 @@ import AppKit
 import ScreenCaptureKit
 import Vision
 
-/// Copy text from anything on screen. The shortcut (⌘⇧2 by default) freezes the screen under a dim
-/// overlay; drag over the text, then press C (or ⌘C or ↩) to copy it. ⎋ cancels. Recognition runs
-/// on the Mac (Vision, French and English). Needs the Screen Recording permission.
+/// Copy text from anything on screen. Hold ⌘ alone for a moment (or press the shortcut, ⌘⇧2 by
+/// default): the screen freezes under a dim overlay. Drag over the text, then press C (with ⌘ still
+/// down that's ⌘C) or ↩ to copy it. ⎋ cancels; letting go of ⌘ before selecting anything too.
+/// Recognition runs on the Mac (Vision, French and English). Needs the Screen Recording permission.
 enum ScreenText {
     private static var overlays: [NSPanel] = []
     private static var shots: [CGDirectDisplayID: CGImage] = [:]
+    private static var starting = false
+    private static var fromHold = false
+    fileprivate static var hasSelection = false
 
-    static func start() {
-        guard overlays.isEmpty else { return }
+    static var isActive: Bool { starting || !overlays.isEmpty }
+
+    static func start(fromHold hold: Bool = false) {
+        guard !isActive else { return }
         guard CGPreflightScreenCaptureAccess() else {
+            // Held ⌘ happens all the time: ask once, not on every hold.
+            if hold, UserDefaults.standard.bool(forKey: "screenTextAskedPermission") { return }
+            UserDefaults.standard.set(true, forKey: "screenTextAskedPermission")
             CGRequestScreenCaptureAccess()
             HUD.show(symbol: "rectangle.dashed.badge.record", title: "Allow Screen Recording for Cool Tools")
             return
         }
+        starting = true
+        fromHold = hold
+        hasSelection = false
         Task { @MainActor in
+            defer { starting = false }
             // Shoot every screen first, so the overlay itself is never in the picture.
             shots = [:]
             for screen in NSScreen.screens {
@@ -26,14 +39,27 @@ enum ScreenText {
                 HUD.show(symbol: "exclamationmark.triangle.fill", title: "Couldn't capture the screen")
                 return
             }
+            // ⌘ let go while the screen was being captured: it was just a long ⌘ press.
+            if fromHold, !CGEventSource.flagsState(.combinedSessionState).contains(.maskCommand) {
+                shots = [:]
+                return
+            }
             show()
         }
+    }
+
+    /// ⌘ released: an overlay opened by holding it goes away if nothing was selected yet.
+    static func commandReleased() {
+        guard fromHold, !overlays.isEmpty, !hasSelection else { return }
+        close()
     }
 
     static func close() {
         overlays.forEach { $0.orderOut(nil) }
         overlays = []
         shots = [:]
+        hasSelection = false
+        fromHold = false
         NSCursor.arrow.set()
     }
 
@@ -110,7 +136,7 @@ private final class SelectionView: NSView {
         NSColor.black.withAlphaComponent(0.25).setFill()
         bounds.fill()
         guard let selection else {
-            hint("Drag over the text to copy · ⎋ to cancel", at: NSPoint(x: bounds.midX, y: bounds.maxY - 90))
+            hint("Drag over the text, then press C · ⎋ to cancel", at: NSPoint(x: bounds.midX, y: bounds.maxY - 90))
             return
         }
         NSColor.clear.setFill()
@@ -140,6 +166,7 @@ private final class SelectionView: NSView {
         window?.makeKey()
         window?.makeFirstResponder(self)
         start = convert(event.locationInWindow, from: nil)
+        ScreenText.hasSelection = true
         selection = nil
         text = nil
         needsDisplay = true
@@ -187,4 +214,43 @@ private final class SelectionView: NSView {
     }
 
     override func resetCursorRects() { addCursorRect(bounds, cursor: .crosshair) }
+}
+
+/// Holding ⌘ by itself for a moment opens the screen-text overlay. Anything else while it's down
+/// (another key, another modifier, a click, a scroll) cancels, so ⌘C, ⌘-click or ⌘⇥ are untouched.
+/// Called from the key tap, which runs on the main run loop.
+enum CommandHold {
+    private static let delay: TimeInterval = 0.6
+    private static var work: DispatchWorkItem?
+    private static var mouseMonitor: Any?
+
+    static func flagsChanged(_ flags: CGEventFlags) {
+        let modifiers: CGEventFlags = [.maskCommand, .maskShift, .maskControl, .maskAlternate, .maskSecondaryFn]
+        if flags.intersection(modifiers) == .maskCommand {
+            arm()
+        } else {
+            cancel()
+            if !flags.contains(.maskCommand) { ScreenText.commandReleased() }
+        }
+    }
+
+    static func cancel() {
+        work?.cancel()
+        work = nil
+        if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
+        mouseMonitor = nil
+    }
+
+    private static func arm() {
+        guard AppSettings.shared.screenTextHoldCommand, work == nil, !ScreenText.isActive else { return }
+        let w = DispatchWorkItem {
+            cancel()
+            ScreenText.start(fromHold: true)
+        }
+        work = w
+        mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]) { _ in
+            cancel()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: w)
+    }
 }

@@ -79,9 +79,11 @@ final class KeyEngine {
             return pass
         case .flagsChanged:
             handleFlags(event)
+            CommandHold.flagsChanged(event.flags)
             return pass
         case .keyDown, .keyUp:
             fnArmedAt = nil
+            CommandHold.cancel()
             let raw = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
             let key = KeyNames.mediaKeyCodes[raw] ?? raw
             let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0

@@ -51,7 +51,6 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     // MARK: Menu
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        AudioOutputs.shared.refresh()
         menu.removeAllItems()
         let caffeine = Caffeine.shared, thermal = Thermal.shared, stats = SystemStats.shared
 
@@ -73,19 +72,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         if let limit = thermal.speedLimit { add("CPU speed limit \(limit) % · \(thermal.availableCPUs ?? 0) CPUs", #selector(openMonitor)) }
         menu.addItem(.separator())
 
-        // Output devices, then one row per app that plays: name, play/pause, volume.
-        let outputs = AudioOutputs.shared
-        let output = NSMenuItem(title: "Output: \(outputs.current?.name ?? "—")", action: nil, keyEquivalent: "")
-        let devices = NSMenu()
-        for device in outputs.devices {
-            let d = NSMenuItem(title: device.name, action: #selector(selectOutput(_:)), keyEquivalent: "")
-            d.target = self
-            d.representedObject = device.uid
-            d.state = device.id == outputs.defaultID ? .on : .off
-            devices.addItem(d)
-        }
-        output.submenu = devices
-        menu.addItem(output)
+        // One row per app that plays: icon, volume, play/pause.
         let apps = VolumeMixer.shared.apps
         if apps.isEmpty {
             addInfo("No app is playing sound")
@@ -130,12 +117,6 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     @objc private func openStorage() { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.settings.Storage")!) }
     @objc private func openSettings() { DispatchQueue.main.async { SettingsWindow.show(tab: nil) } }
     @objc private func quit() { NSApp.terminate(nil) }
-
-    @objc private func selectOutput(_ sender: NSMenuItem) {
-        guard let uid = sender.representedObject as? String,
-              let device = AudioOutputs.shared.devices.first(where: { $0.uid == uid }) else { return }
-        AudioOutputs.shared.select(device)
-    }
 }
 
 /// A mixer row inside the menu, on one line: the app's icon, its volume slider (0–200 %, the

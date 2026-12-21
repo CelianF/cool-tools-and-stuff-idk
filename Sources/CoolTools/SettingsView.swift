@@ -114,6 +114,7 @@ private struct ShortcutsPane: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {
+                Toggle("Hold ⌘ alone, drag over text, press C: copy text from the screen", isOn: $settings.screenTextHoldCommand)
                 LabeledContent("Hold delay") {
                     HStack {
                         Slider(value: $settings.holdDuration, in: 0.25...1.5, step: 0.05)
