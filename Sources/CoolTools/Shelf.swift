@@ -724,8 +724,10 @@ private struct Block: View {
 /// The pasted history: one line each, newest first, Copy and Delete at the end of the line.
 private struct ClipList: View {
     private let shelf = Shelf.shared
+    /// Lines scrolled past at the top.
+    @State private var scrolled = 0
     /// Lines hidden below the visible ones.
-    @State private var hiddenBelow = 0
+    private var hiddenBelow: Int { max(shelf.clips.count - Shelf.visibleRows - scrolled, 0) }
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
@@ -736,10 +738,11 @@ private struct ClipList: View {
             }
             .padding(.vertical, 3)
         }
+        // From the line count and how far it's scrolled, not from the list's height, which is still
+        // growing while the shelf opens (that made a "1" flash).
         .onScrollGeometryChange(for: Int.self) { g in
-            let below = g.contentSize.height - g.contentOffset.y - g.containerSize.height
-            return max(Int((below / Shelf.rowHeight).rounded(.up)), 0)
-        } action: { _, n in hiddenBelow = n }
+            max(Int((g.contentOffset.y / Shelf.rowHeight).rounded()), 0)
+        } action: { _, scrolled in self.scrolled = scrolled }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // A strong black fade over the bottom of the list, with the count of hidden lines on it.
         .overlay(alignment: .bottom) {
