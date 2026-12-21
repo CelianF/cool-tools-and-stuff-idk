@@ -658,8 +658,10 @@ private struct ShelfView: View {
     /// Closed: a tray on the left of the notch, the item count on the right.
     private var closedContent: some View {
         HStack(spacing: 0) {
-            Image(systemName: "tray.full.fill")
+            // Only pasted things on it: the text icon, like the open shelf's counter.
+            Image(systemName: shelf.items.isEmpty ? "text.alignleft" : "tray.full.fill")
                 .font(.system(size: 12, weight: .semibold))
+                .contentTransition(.symbolEffect(.replace))
                 .symbolEffect(.bounce, value: shelf.pasted)
                 .frame(width: Shelf.earWidth)
             Spacer(minLength: 0)
