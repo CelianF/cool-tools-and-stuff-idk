@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.3.1 — 2026-12-21
+
+### New
+
+- **Paste into the notch.** With the pointer on the notch, ⌘V keeps what's on the clipboard. The shelf doesn't open for it: the count goes up and the icon bounces.
+- **Clipboard history on the shelf.** Pasted text and images sit under the files, one line each with Copy and Remove buttons. Double-click a line to copy it.
+- **Passwords stay private.**
+  - The history is encrypted on your Mac, with its key in your keychain.
+  - Passwords (from a password manager, or text that looks like one) show as dots.
+  - Showing or copying a password asks for Touch ID.
+  - A copied password is cleared from the clipboard after 90 s.
+  - The shelf never appears in screenshots or screen sharing.
+- **Counters beside the notch.** Open, the shelf shows the file count on the left and the pasted count on the right. Click one and it turns into a Clear button for that side.
+- **Thumbnails.** Photos, PDFs and videos on the shelf show a preview.
+
+### Changed
+
+- **Size.** The shelf is more compact and only as tall as what's on it, with up to five pasted lines before it scrolls. A fade and a "⌄ N" count show what's hidden below or to the right.
+- **Closing.** The shelf closes sooner the farther the pointer goes, and ⎋ shrinks it back.
+- **Dragging files out.** A file dragged off the shelf and dropped somewhere leaves the shelf; dropped back on it, it stays.
+- **Empty shelf.** An empty shelf never opens, except to take dropped files.
+- **Closed icon.** When the shelf holds only pasted things, the closed icon is a text icon.
+
+### Fixed
+
+- **Hover.** Hover and highlights follow the pointer from one file to the next, including while scrolling.
+- **Notch edge.** The closed shape now fully covers the notch.
+- **Closing quickly.** Nothing lingers outside the shape when you open and close the shelf quickly.
+
 ## 1.3.0 — 2026-12-21
 
 ### New
