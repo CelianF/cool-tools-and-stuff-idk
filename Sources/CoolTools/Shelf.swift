@@ -107,12 +107,25 @@ final class Shelf {
         closeIfEmpty()
     }
 
+    enum Kind { case files, clips }
+
     func clear() {
         items = []
         clips = []
         saveItems()
         ClipVault.save(clips)
         close()
+    }
+
+    func clear(_ kind: Kind) {
+        withAnimation(.snappy) {
+            switch kind {
+            case .files: items = []
+            case .clips: clips = []
+            }
+        }
+        if kind == .files { saveItems() } else { ClipVault.save(clips) }
+        closeIfEmpty()
     }
 
     private func saveItems() { UserDefaults.standard.set(items.map(\.path), forKey: "shelfItems") }
@@ -534,6 +547,8 @@ struct NotchOutline: Shape {
 private struct ShelfView: View {
     let notch: CGSize
     private let shelf = Shelf.shared
+    /// Which counter was clicked: its Clear pill shows.
+    @State private var arming: Shelf.Kind?
 
     private var size: CGSize {
         if shelf.isOpen { return CGSize(width: Shelf.openWidth, height: notch.height + shelf.openBody) }
@@ -556,9 +571,15 @@ private struct ShelfView: View {
             } else if !shelf.isEmpty {
                 closedContent
                     .frame(width: size.width, height: notch.height)
-                }
+                    .transition(.opacity)
+            }
+            if shelf.isOpen {
+                header
+                    .frame(width: Shelf.openWidth - 8, height: notch.height)
+                    .transition(.opacity.animation(.easeOut(duration: 0.15)))
+            }
         }
-        .defaultScrollAnchor(.top)
+        .onChange(of: shelf.isOpen) { arming = nil }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .contentShape(Rectangle()) // the whole panel takes drops while open
         .dropDestination(for: URL.self) { urls, _ in
@@ -566,6 +587,55 @@ private struct ShelfView: View {
             return true
         } isTargeted: { shelf.setTargeted($0) }
         .environment(\.colorScheme, .dark)
+    }
+
+    /// Open: the files count on the left of the notch, the pasted-text count on the right. Click
+    /// one and a Clear pill comes out next to it.
+    private var header: some View {
+        HStack(spacing: 0) {
+            counter(.files, symbol: "tray.full.fill", count: shelf.items.count)
+            Spacer(minLength: notch.width + 8)
+            counter(.clips, symbol: "text.alignleft", count: shelf.clips.count)
+        }
+        .padding(.horizontal, 12)
+        .foregroundStyle(.white.opacity(0.85))
+    }
+
+    @ViewBuilder private func counter(_ kind: Shelf.Kind, symbol: String, count: Int) -> some View {
+        let armed = arming == kind
+        let pill = Button {
+            withAnimation(.snappy) { arming = nil }
+            shelf.clear(kind)
+        } label: {
+            Text("Clear")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(.black)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(.white.opacity(0.9), in: .capsule)
+                .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .transition(.scale(scale: 0.5, anchor: kind == .files ? .leading : .trailing).combined(with: .opacity))
+        HStack(spacing: 6) {
+            if armed, kind == .clips { pill }
+            Button {
+                withAnimation(.snappy) { arming = armed ? nil : kind }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: symbol).font(.system(size: 11, weight: .semibold))
+                    Text("\(count)").font(.system(size: 11, weight: .bold, design: .rounded)).monospacedDigit()
+                }
+                .padding(.horizontal, 4)
+                .frame(height: 22)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .help(kind == .files ? "Files on the shelf" : "Pasted text and images")
+            if armed, kind == .files { pill }
+        }
+        .opacity(count == 0 ? 0.35 : 1)
+        .disabled(count == 0)
     }
 
     /// Closed: a tray on the left of the notch, the item count on the right.
@@ -675,6 +745,7 @@ private struct ClipList: View {
                 .transition(.opacity)
             }
         }
+        .defaultScrollAnchor(.top)
     }
 }
 
