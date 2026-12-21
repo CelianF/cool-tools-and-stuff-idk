@@ -8,10 +8,10 @@ import UniformTypeIdentifiers
 /// A shelf that lives in the notch, for files and for things you paste.
 /// - Drag files toward the notch: it springs open to take them. Drag one out and drop it somewhere,
 ///   and it leaves the shelf.
-/// - With the pointer on the notch (or on the open shelf), ⌘V keeps what's on the clipboard; a
-///   click on the notch opens the shelf with a Paste button.
-/// - Closed, it's the notch with a tray icon and the number of items; hover it to see them, each
-///   with Copy and Delete.
+/// - With the pointer on the notch (or on the open shelf), ⌘V keeps what's on the clipboard.
+/// - Closed, it's the notch with a tray icon and the number of items; hover it to see the files on
+///   one side and the pasted history, one line each with Copy and Delete, on the other.
+///   Empty, it never opens (except to take dropped files).
 /// Pasted things are kept encrypted (AES-GCM, key in the login keychain); passwords show as dots,
 /// need Touch ID to be shown or copied, and are wiped from the clipboard after 90 s. The shelf
 /// never appears in screenshots or screen sharing. On a Mac without a notch it sits at the top centre.
@@ -38,8 +38,8 @@ final class Shelf {
     /// Keeps the shelf open while Touch ID is asked.
     @ObservationIgnored fileprivate var pinned = false
 
-    static let openWidth: CGFloat = 520
-    static let openBody: CGFloat = 116
+    static let openWidth: CGFloat = 560
+    static let openBody: CGFloat = 132
     /// How far the closed shelf's icon and count stick out on each side of the notch.
     static let earWidth: CGFloat = 34
     static let maxClips = 50
@@ -63,7 +63,7 @@ final class Shelf {
             panel?.orderOut(nil)
             return
         }
-        let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .leftMouseUp, .leftMouseDown]
+        let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .leftMouseUp]
         if let global = NSEvent.addGlobalMonitorForEvents(matching: events, handler: { [weak self] in self?.track($0) }) {
             monitors.append(global)
         }
@@ -122,9 +122,9 @@ final class Shelf {
             NSSound.beep()
             return false
         }
+        // No opening: the closed shelf's count ticks up (and shows up if it was empty).
         pasted += 1
-        open()
-        if !pointerOnShelf { scheduleClose(after: 1.2) }
+        showClosedIfNeeded()
         return true
     }
 
@@ -240,9 +240,6 @@ final class Shelf {
         let location = NSEvent.mouseLocation
         let drag = NSPasteboard(name: .drag)
         switch event.type {
-        case .leftMouseDown:
-            // A click on the notch opens the shelf, even empty, to paste.
-            if !isOpen, notch.insetBy(dx: -4, dy: -2).contains(location) { open() }
         case .leftMouseUp:
             dragCountAtRest = drag.changeCount
             if dropping {
@@ -512,6 +509,7 @@ private struct ShelfView: View {
         HStack(spacing: 0) {
             Image(systemName: "tray.full.fill")
                 .font(.system(size: 12, weight: .semibold))
+                .symbolEffect(.bounce, value: shelf.pasted)
                 .frame(width: Shelf.earWidth)
             Spacer(minLength: 0)
             Text("\(shelf.count)")
@@ -523,101 +521,184 @@ private struct ShelfView: View {
         .animation(.snappy, value: shelf.count)
     }
 
+    /// Files on the left, the pasted history on the right; either takes the whole width alone.
     private var openContent: some View {
-        HStack(spacing: 0) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    PasteCard()
-                    ForEach(shelf.items, id: \.self) { url in
-                        FileCard(url: url).transition(.scale.combined(with: .opacity))
-                    }
-                    if !shelf.items.isEmpty, !shelf.clips.isEmpty {
-                        Rectangle().fill(.white.opacity(0.15)).frame(width: 1, height: 60)
-                    }
-                    ForEach(shelf.clips) { clip in
-                        ClipCard(clip: clip).transition(.scale.combined(with: .opacity))
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6) // room for the hover buttons
+        HStack(spacing: 8) {
+            if !shelf.items.isEmpty || shelf.clips.isEmpty {
+                filesBlock
             }
-            if !shelf.isEmpty {
-                VStack(spacing: 6) {
-                    Text("\(shelf.count)").font(.caption.weight(.bold)).monospacedDigit()
-                    Button { shelf.clear() } label: {
-                        Image(systemName: "trash.circle.fill").font(.system(size: 22)).foregroundStyle(.white.opacity(0.5))
-                    }
-                    .buttonStyle(.plain)
-                    .help("Remove everything from the shelf")
-                }
-                .foregroundStyle(.white.opacity(0.6))
-                .padding(.trailing, 12)
+            if !shelf.clips.isEmpty {
+                ClipList()
+                    .frame(width: shelf.items.isEmpty ? nil : 300)
             }
         }
+        .padding(.horizontal, 10)
+        .padding(.bottom, 8)
+    }
+
+    private var filesBlock: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(shelf.items, id: \.self) { url in
+                    FileCard(url: url).transition(.scale.combined(with: .opacity))
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6) // room for the hover buttons
+            .frame(maxHeight: .infinity)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Block())
         .overlay {
             if shelf.targeted {
-                RoundedRectangle(cornerRadius: 16).strokeBorder(Color.white.opacity(0.35), style: StrokeStyle(lineWidth: 1.5, dash: [5]))
-                    .padding(6)
+                RoundedRectangle(cornerRadius: 14).strokeBorder(Color.white.opacity(0.4), style: StrokeStyle(lineWidth: 1.5, dash: [5]))
             }
         }
     }
 }
 
-/// The first card: click it (or press ⌘V over the shelf) to keep what's on the clipboard.
-private struct PasteCard: View {
-    @State private var hovering = false
+/// The rounded, slightly lighter box each half sits in.
+private struct Block: View {
+    var body: some View { RoundedRectangle(cornerRadius: 14).fill(.white.opacity(0.06)) }
+}
+
+/// The pasted history: one line each, newest first, Copy and Delete at the end of the line.
+private struct ClipList: View {
     private let shelf = Shelf.shared
 
     var body: some View {
-        Button { shelf.pasteClipboard() } label: {
-            VStack(spacing: 6) {
-                Image(systemName: shelf.targeted ? "tray.and.arrow.down.fill" : "doc.on.clipboard")
-                    .font(.system(size: 24))
-                    .symbolEffect(.bounce, value: shelf.pasted)
-                    .frame(width: 64, height: 46)
-                Text(shelf.targeted ? "Drop" : "Paste ⌘V")
-                    .font(.system(size: 10, weight: .semibold))
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(spacing: 2) {
+                ForEach(shelf.clips) { clip in
+                    ClipRow(clip: clip).transition(.move(edge: .top).combined(with: .opacity))
+                }
             }
-            .foregroundStyle(.white.opacity(hovering ? 1 : 0.7))
-            .frame(width: 78, height: 92)
-            .background(.white.opacity(hovering ? 0.14 : 0.07), in: .rect(cornerRadius: 12))
-            .contentShape(.rect)
+            .padding(5)
         }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .help("Keep what's on the clipboard (⌘V with the pointer on the notch). Drop files here too.")
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Block())
+        .clipShape(.rect(cornerRadius: 14))
     }
 }
 
-/// Shared look: picture on top, a label, and on hover Copy (left) and Delete (right).
-private struct Card<Picture: View>: View {
-    let label: String
+private struct ClipRow: View {
+    let clip: Clip
+    @State private var hovering = false
+    @State private var revealed = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            preview
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(.rect)
+                .onTapGesture(count: 2) { Shelf.shared.copy(clip) }
+            RowButton(symbol: "doc.on.doc.fill", help: "Copy") { Shelf.shared.copy(clip) }
+            RowButton(symbol: "xmark", help: "Remove") { Shelf.shared.delete(clip) }
+        }
+        .padding(.leading, 8)
+        .padding(.trailing, 3)
+        .frame(height: 28)
+        .background(hovering ? Color.white.opacity(0.08) : .clear, in: .rect(cornerRadius: 8))
+        .onHover { hovering = $0 }
+        .help("Pasted \(clip.date.formatted(date: .abbreviated, time: .shortened)) · double-click to copy · right-click for more")
+        .contextMenu {
+            if clip.kind == .text {
+                if clip.secret { Button("Show for 10 Seconds") { reveal() } }
+                Button(clip.secret ? "Not a Password" : "Treat as a Password") { Shelf.shared.toggleSecret(clip) }
+            }
+        }
+    }
+
+    @ViewBuilder private var preview: some View {
+        switch clip.kind {
+        case .image:
+            HStack(spacing: 6) {
+                if let data = clip.image, let image = NSImage(data: data) {
+                    Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
+                        .frame(width: 30, height: 20).clipShape(.rect(cornerRadius: 4))
+                }
+                Text("Image").foregroundStyle(.white.opacity(0.6))
+            }
+            .font(.system(size: 12))
+        case .text:
+            if clip.secret, !revealed {
+                HStack(spacing: 5) {
+                    Image(systemName: "lock.fill").font(.system(size: 10))
+                    Text("••••••••••").font(.system(size: 12, weight: .bold))
+                }
+                .foregroundStyle(.white.opacity(0.75))
+            } else {
+                Text(oneLine(clip.text ?? ""))
+                    .font(.system(size: 12, design: clip.secret ? .monospaced : .default))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+        }
+    }
+
+    private func oneLine(_ s: String) -> String {
+        s.trimmingCharacters(in: .whitespacesAndNewlines)
+            .components(separatedBy: .newlines).filter { !$0.isEmpty }.joined(separator: " ⏎ ")
+    }
+
+    private func reveal() {
+        SecretGate.unlock("show a password from the shelf") {
+            revealed = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10) { revealed = false }
+        }
+    }
+}
+
+private struct RowButton: View {
+    let symbol: String
     let help: String
-    let copy: () -> Void
-    let delete: () -> Void
-    @ViewBuilder let picture: Picture
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(.white.opacity(hovering ? 1 : 0.8))
+                .frame(width: 24, height: 24)
+                .background(.white.opacity(hovering ? 0.28 : 0.14), in: .circle)
+                .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(help)
+    }
+}
+
+/// A file: its icon and name; on hover, Copy (left) and Remove (right).
+private struct FileCard: View {
+    let url: URL
     @State private var hovering = false
 
     var body: some View {
         VStack(spacing: 4) {
-            picture.frame(width: 64, height: 46)
-            Text(label)
+            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+                .resizable().frame(width: 46, height: 46)
+                // Drag it out; dropped somewhere, it leaves the shelf. Double-click opens it.
+                .overlay(FileDragSource(url: url))
+            Text(url.lastPathComponent)
                 .font(.system(size: 10)).lineLimit(2).multilineTextAlignment(.center)
                 .frame(width: 72)
                 .foregroundStyle(.white)
         }
         .padding(.vertical, 6)
-        .frame(width: 78, height: 92)
-        .background(hovering ? Color.white.opacity(0.12) : .clear, in: .rect(cornerRadius: 12))
+        .frame(width: 80, height: 98)
+        .background(hovering ? Color.white.opacity(0.1) : .clear, in: .rect(cornerRadius: 12))
         .overlay(alignment: .topLeading) {
-            if hovering { CardButton(symbol: "doc.on.doc.fill", help: "Copy", action: copy).offset(x: -5, y: -5) }
+            if hovering { CardButton(symbol: "doc.on.doc.fill", help: "Copy") { Shelf.shared.copy(url) }.offset(x: -5, y: -5) }
         }
         .overlay(alignment: .topTrailing) {
-            if hovering { CardButton(symbol: "xmark", help: "Remove from the shelf", action: delete).offset(x: 5, y: -5) }
+            if hovering { CardButton(symbol: "xmark", help: "Remove from the shelf") { Shelf.shared.remove(url) }.offset(x: 5, y: -5) }
         }
         .animation(.snappy(duration: 0.18), value: hovering)
         .onHover { hovering = $0 }
-        .help(help)
+        .help(url.path)
     }
 }
 
@@ -641,85 +722,6 @@ private struct CardButton: View {
         .onHover { hovering = $0 }
         .help(help)
         .transition(.scale(scale: 0.6).combined(with: .opacity))
-    }
-}
-
-private struct FileCard: View {
-    let url: URL
-
-    var body: some View {
-        Card(label: url.lastPathComponent, help: url.path,
-             copy: { Shelf.shared.copy(url) }, delete: { Shelf.shared.remove(url) }) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
-                .resizable().frame(width: 46, height: 46)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                // Drag it out; dropped somewhere, it leaves the shelf. Double-click opens it.
-                .overlay(FileDragSource(url: url))
-        }
-    }
-}
-
-private struct ClipCard: View {
-    let clip: Clip
-    @State private var revealed = false
-
-    private var label: String {
-        switch clip.kind {
-        case .image: "Image"
-        case .text: clip.secret ? "Password" : "Text"
-        }
-    }
-
-    var body: some View {
-        Card(label: label, help: "Pasted \(clip.date.formatted(date: .abbreviated, time: .shortened)) · double-click to copy · right-click for more",
-             copy: { Shelf.shared.copy(clip) }, delete: { Shelf.shared.delete(clip) }) {
-            picture
-                .frame(width: 64, height: 46)
-                .background(.white.opacity(0.08), in: .rect(cornerRadius: 8))
-                .clipShape(.rect(cornerRadius: 8))
-                .contentShape(.rect)
-                .onTapGesture(count: 2) { Shelf.shared.copy(clip) }
-        }
-        .contextMenu {
-            Button("Copy") { Shelf.shared.copy(clip) }
-            if clip.kind == .text {
-                if clip.secret { Button("Show for 10 Seconds") { reveal() } }
-                Button(clip.secret ? "Not a Password" : "Treat as a Password") { Shelf.shared.toggleSecret(clip) }
-            }
-            Divider()
-            Button("Remove", role: .destructive) { Shelf.shared.delete(clip) }
-        }
-    }
-
-    @ViewBuilder private var picture: some View {
-        switch clip.kind {
-        case .image:
-            if let data = clip.image, let image = NSImage(data: data) {
-                Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
-            }
-        case .text:
-            if clip.secret, !revealed {
-                VStack(spacing: 3) {
-                    Image(systemName: "lock.fill").font(.system(size: 13))
-                    Text("••••••••").font(.system(size: 11, weight: .bold))
-                }
-                .foregroundStyle(.white.opacity(0.8))
-            } else {
-                Text(clip.text ?? "")
-                    .font(.system(size: 8.5, design: clip.secret ? .monospaced : .default))
-                    .foregroundStyle(.white.opacity(0.85))
-                    .lineLimit(4)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .padding(4)
-            }
-        }
-    }
-
-    private func reveal() {
-        SecretGate.unlock("show a password from the shelf") {
-            revealed = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 10) { revealed = false }
-        }
     }
 }
 

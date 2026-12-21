@@ -583,7 +583,7 @@ private struct ShelfPane: View {
             } header: {
                 Text("Clipboard")
             } footer: {
-                Text("Pointer on the notch, ⌘V: what's on the clipboard goes on the shelf (or click the notch, then Paste). Text and images are kept encrypted on this Mac, with the key in your keychain. Passwords (from a password manager, or that look like one) show as dots and are cleared from the clipboard 90 s after you copy them. The shelf never shows in screenshots or screen sharing.")
+                Text("Pointer on the notch, ⌘V: what's on the clipboard goes on the shelf, without opening it. Text and images are kept encrypted on this Mac, with the key in your keychain. Passwords (from a password manager, or that look like one) show as dots and are cleared from the clipboard 90 s after you copy them. The shelf never shows in screenshots or screen sharing.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
