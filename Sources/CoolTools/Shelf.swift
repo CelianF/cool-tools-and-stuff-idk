@@ -767,7 +767,9 @@ private struct RowButton: View {
 /// A file: its icon and name; on hover, Copy (left) and Remove (right).
 private struct FileCard: View {
     let url: URL
-    @State private var hovering = false
+    @State private var overCard = false   // from the AppKit drag view
+    @State private var overButtons = false // SwiftUI: the card's buttons
+    private var hovering: Bool { overCard || overButtons }
 
     @State private var thumbnail: NSImage?
 
@@ -777,8 +779,6 @@ private struct FileCard: View {
                 .resizable().aspectRatio(contentMode: .fit)
                 .frame(width: 34, height: 34)
                 .task(id: url) { thumbnail = await Self.thumbnail(of: url) }
-                // Drag it out; dropped somewhere, it leaves the shelf. Double-click opens it.
-                .overlay(FileDragSource(url: url))
             Text(url.lastPathComponent)
                 .font(.system(size: 9.5)).lineLimit(1).truncationMode(.middle)
                 .frame(width: 58)
@@ -787,6 +787,9 @@ private struct FileCard: View {
         .padding(.vertical, 4)
         .frame(width: 64, height: 62)
         .background(hovering ? Color.white.opacity(0.1) : .clear, in: .rect(cornerRadius: 12))
+        // Drag it out from anywhere on the card; dropped somewhere, it leaves the shelf. Double-click
+        // opens it. That AppKit view gets the mouse, so it also says when the pointer is on the card.
+        .overlay(FileDragSource(url: url) { overCard = $0 })
         .overlay(alignment: .topLeading) {
             if hovering {
                 CopyButton(size: 20, card: true) { done in Shelf.shared.copy(url); done() }
@@ -798,7 +801,7 @@ private struct FileCard: View {
             if hovering { CardButton(symbol: "xmark", help: "Remove from the shelf") { Shelf.shared.remove(url) }.offset(x: 3, y: -3) }
         }
         .animation(.snappy(duration: 0.18), value: hovering)
-        .onHover { hovering = $0 }
+        .onHover { overButtons = $0 }
         .help(url.path)
     }
 
@@ -840,18 +843,34 @@ private struct CardButton: View {
 /// file dropped anywhere outside the shelf leaves it.
 private struct FileDragSource: NSViewRepresentable {
     let url: URL
-    func makeNSView(context: Context) -> FileDragView { FileDragView(url: url) }
-    func updateNSView(_ view: FileDragView, context: Context) { view.url = url }
+    let hover: (Bool) -> Void
+    func makeNSView(context: Context) -> FileDragView { FileDragView(url: url, hover: hover) }
+    func updateNSView(_ view: FileDragView, context: Context) { view.url = url; view.hover = hover }
 }
 
 private final class FileDragView: NSView, NSDraggingSource {
     var url: URL
+    var hover: (Bool) -> Void
     private var down: NSEvent?
+    private var area: NSTrackingArea?
 
-    init(url: URL) {
+    init(url: URL, hover: @escaping (Bool) -> Void) {
         self.url = url
+        self.hover = hover
         super.init(frame: .zero)
     }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let area { removeTrackingArea(area) }
+        let a = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+        addTrackingArea(a)
+        area = a
+    }
+
+    override func mouseEntered(with event: NSEvent) { hover(true) }
+
+    override func mouseExited(with event: NSEvent) { hover(false) }
 
     required init?(coder: NSCoder) { fatalError() }
 
