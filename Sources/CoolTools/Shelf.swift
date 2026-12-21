@@ -767,9 +767,8 @@ private struct RowButton: View {
 /// A file: its icon and name; on hover, Copy (left) and Remove (right).
 private struct FileCard: View {
     let url: URL
-    @State private var overCard = false   // from the AppKit drag view
-    @State private var overButtons = false // SwiftUI: the card's buttons
-    private var hovering: Bool { overCard || overButtons }
+    /// From the AppKit drag view: SwiftUI's own hover gets stuck once that view has the pointer.
+    @State private var hovering = false
 
     @State private var thumbnail: NSImage?
 
@@ -789,7 +788,7 @@ private struct FileCard: View {
         .background(hovering ? Color.white.opacity(0.1) : .clear, in: .rect(cornerRadius: 12))
         // Drag it out from anywhere on the card; dropped somewhere, it leaves the shelf. Double-click
         // opens it. That AppKit view gets the mouse, so it also says when the pointer is on the card.
-        .overlay(FileDragSource(url: url) { overCard = $0 })
+        .overlay(FileDragSource(url: url) { hovering = $0 })
         .overlay(alignment: .topLeading) {
             if hovering {
                 CopyButton(size: 20, card: true) { done in Shelf.shared.copy(url); done() }
@@ -801,7 +800,6 @@ private struct FileCard: View {
             if hovering { CardButton(symbol: "xmark", help: "Remove from the shelf") { Shelf.shared.remove(url) }.offset(x: 3, y: -3) }
         }
         .animation(.snappy(duration: 0.18), value: hovering)
-        .onHover { overButtons = $0 }
         .help(url.path)
     }
 
@@ -863,7 +861,8 @@ private final class FileDragView: NSView, NSDraggingSource {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let area { removeTrackingArea(area) }
-        let a = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+        // A little larger than the card, so its buttons (which stick out by 3 pt) count as on it.
+        let a = NSTrackingArea(rect: bounds.insetBy(dx: -3, dy: -3), options: [.mouseEnteredAndExited, .activeAlways], owner: self)
         addTrackingArea(a)
         area = a
     }
@@ -922,7 +921,7 @@ private struct CopyButton: View {
             Image(systemName: copied ? "checkmark" : "doc.on.doc.fill")
                 .contentTransition(.symbolEffect(.replace))
                 .font(.system(size: 9, weight: .bold))
-                .foregroundStyle(copied ? .green : .white.opacity(card || hovering ? 1 : 0.8))
+                .foregroundStyle(.white.opacity(card || hovering || copied ? 1 : 0.8))
                 .frame(width: size, height: size)
                 .background(card ? Color(white: hovering ? 0.45 : 0.3) : .white.opacity(hovering ? 0.28 : 0.14), in: .circle)
                 .overlay { if card { Circle().strokeBorder(.black.opacity(0.6), lineWidth: 1.5) } }
