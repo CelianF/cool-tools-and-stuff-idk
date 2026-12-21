@@ -47,7 +47,7 @@ final class Shelf {
     static let rowHeight: CGFloat = 24
     static let visibleRows = 4
     /// The tallest the open body gets: the files, then four lines of history.
-    static let moreHeight: CGFloat = 14
+    static let moreHeight: CGFloat = 20
     static let maxBody: CGFloat = filesHeight + 6 + CGFloat(visibleRows) * rowHeight + 6 + moreHeight + 8
 
     /// Grows with what's on it: the files box if there are files, then up to four history lines.
@@ -660,8 +660,12 @@ private struct ClipList: View {
                     Image(systemName: "chevron.down")
                     Text("\(hiddenBelow)").monospacedDigit().contentTransition(.numericText())
                 }
-                .font(.system(size: 8.5, weight: .bold))
-                .foregroundStyle(.white.opacity(hiddenBelow > 0 ? 0.5 : 0))
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(.white.opacity(0.9))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 2)
+                .background(.white.opacity(0.16), in: .capsule)
+                .opacity(hiddenBelow > 0 ? 1 : 0)
                 .frame(maxWidth: .infinity)
                 .frame(height: Shelf.moreHeight)
                 .allowsHitTesting(false)
