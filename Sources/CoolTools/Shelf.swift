@@ -37,9 +37,23 @@ final class Shelf {
     @ObservationIgnored private var dropping = false
     /// Keeps the shelf open while Touch ID is asked.
     @ObservationIgnored fileprivate var pinned = false
+    /// Set by a ⌘V: the pointer is already on the notch, but the shelf waits for it to leave and come back.
+    @ObservationIgnored private var holdClosed = false
 
-    static let openWidth: CGFloat = 560
-    static let openBody: CGFloat = 132
+    static let openWidth: CGFloat = 400
+    static let filesHeight: CGFloat = 74
+    static let rowHeight: CGFloat = 24
+    static let visibleRows = 4
+    /// The tallest the open body gets: the files, then four lines of history.
+    static let maxBody: CGFloat = filesHeight + 6 + CGFloat(visibleRows) * rowHeight + 14
+
+    /// Grows with what's on it: the files box if there are files, then up to four history lines.
+    var openBody: CGFloat {
+        let files: CGFloat = items.isEmpty && !clips.isEmpty ? 0 : Self.filesHeight
+        let rows = min(clips.count, Self.visibleRows)
+        let list: CGFloat = rows == 0 ? 0 : CGFloat(rows) * Self.rowHeight + 6
+        return files + (files > 0 && list > 0 ? 6 : 0) + list + 8
+    }
     /// How far the closed shelf's icon and count stick out on each side of the notch.
     static let earWidth: CGFloat = 34
     static let maxClips = 50
@@ -124,6 +138,7 @@ final class Shelf {
         }
         // No opening: the closed shelf's count ticks up (and shows up if it was empty).
         pasted += 1
+        if !isOpen { holdClosed = true }
         showClosedIfNeeded()
         return true
     }
@@ -222,13 +237,13 @@ final class Shelf {
     /// The panel is always the open size; the black shape inside animates between the two.
     private var panelFrame: NSRect {
         let n = notch
-        let height = n.height + Self.openBody + 12 // room for the spring's overshoot
+        let height = n.height + Self.maxBody + 12 // room for the spring's overshoot
         return NSRect(x: n.midX - (Self.openWidth + 40) / 2, y: n.maxY - height, width: Self.openWidth + 40, height: height)
     }
 
     private var openRect: NSRect {
         let n = notch
-        let height = n.height + Self.openBody
+        let height = n.height + openBody
         return NSRect(x: n.midX - Self.openWidth / 2, y: n.maxY - height, width: Self.openWidth, height: height)
     }
 
@@ -258,10 +273,14 @@ final class Shelf {
                 scheduleClose(after: 0.15)
             }
         default:
-            if !isEmpty, closedRect.insetBy(dx: -4, dy: -2).contains(location) {
+            let onNotch = closedRect.insetBy(dx: -4, dy: -2).contains(location)
+            if !onNotch { holdClosed = false }
+            if !isEmpty, onNotch, !holdClosed {
                 open()
-            } else if isOpen, !openRect.insetBy(dx: -18, dy: -18).contains(location) {
-                scheduleClose(after: 0.3)
+            } else if isOpen, !openRect.insetBy(dx: -2, dy: -2).contains(location) {
+                // Pointer gone: close now.
+                closeWork?.cancel()
+                close()
             } else {
                 closeWork?.cancel()
             }
@@ -473,18 +492,18 @@ private struct ShelfView: View {
     private let shelf = Shelf.shared
 
     private var size: CGSize {
-        if shelf.isOpen { return CGSize(width: Shelf.openWidth, height: notch.height + Shelf.openBody) }
+        if shelf.isOpen { return CGSize(width: Shelf.openWidth, height: notch.height + shelf.openBody) }
         return CGSize(width: notch.width + (shelf.isEmpty ? 0 : Shelf.earWidth * 2), height: notch.height)
     }
 
     var body: some View {
         ZStack(alignment: .top) {
-            NotchOutline(top: shelf.isOpen ? 14 : 6, bottom: shelf.isOpen ? 26 : 10)
+            NotchOutline(top: shelf.isOpen ? 12 : 6, bottom: shelf.isOpen ? 20 : 10)
                 .fill(.black)
-                .frame(width: size.width + (shelf.isOpen ? 28 : 12), height: size.height)
+                .frame(width: size.width + (shelf.isOpen ? 24 : 12), height: size.height)
             if shelf.isOpen {
                 openContent
-                    .frame(width: Shelf.openWidth - 16, height: Shelf.openBody)
+                    .frame(width: Shelf.openWidth - 16, height: shelf.openBody)
                     .padding(.top, notch.height)
                     .transition(.asymmetric(insertion: .opacity.combined(with: .scale(scale: 0.92, anchor: .top))
                                                 .animation(Shelf.openAnimation.delay(0.05)),
@@ -521,37 +540,37 @@ private struct ShelfView: View {
         .animation(.snappy, value: shelf.count)
     }
 
-    /// Files on the left, the pasted history on the right; either takes the whole width alone.
+    /// The files box on top, the pasted history under it.
     private var openContent: some View {
-        HStack(spacing: 8) {
+        VStack(spacing: 6) {
             if !shelf.items.isEmpty || shelf.clips.isEmpty {
-                filesBlock
+                filesBlock.frame(height: Shelf.filesHeight)
             }
             if !shelf.clips.isEmpty {
                 ClipList()
-                    .frame(width: shelf.items.isEmpty ? nil : 300)
+                    .frame(height: CGFloat(min(shelf.clips.count, Shelf.visibleRows)) * Shelf.rowHeight + 6)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.bottom, 8)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .padding(.horizontal, 4)
     }
 
     private var filesBlock: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
+            HStack(spacing: 4) {
                 ForEach(shelf.items, id: \.self) { url in
                     FileCard(url: url).transition(.scale.combined(with: .opacity))
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6) // room for the hover buttons
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4) // room for the hover buttons
             .frame(maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Block())
         .overlay {
             if shelf.targeted {
-                RoundedRectangle(cornerRadius: 14).strokeBorder(Color.white.opacity(0.4), style: StrokeStyle(lineWidth: 1.5, dash: [5]))
+                RoundedRectangle(cornerRadius: 12).strokeBorder(Color.white.opacity(0.4), style: StrokeStyle(lineWidth: 1.5, dash: [5]))
             }
         }
     }
@@ -559,7 +578,7 @@ private struct ShelfView: View {
 
 /// The rounded, slightly lighter box each half sits in.
 private struct Block: View {
-    var body: some View { RoundedRectangle(cornerRadius: 14).fill(.white.opacity(0.06)) }
+    var body: some View { RoundedRectangle(cornerRadius: 12).fill(.white.opacity(0.06)) }
 }
 
 /// The pasted history: one line each, newest first, Copy and Delete at the end of the line.
@@ -568,16 +587,14 @@ private struct ClipList: View {
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(spacing: 2) {
+            VStack(spacing: 0) {
                 ForEach(shelf.clips) { clip in
                     ClipRow(clip: clip).transition(.move(edge: .top).combined(with: .opacity))
                 }
             }
-            .padding(5)
+            .padding(.vertical, 3)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Block())
-        .clipShape(.rect(cornerRadius: 14))
     }
 }
 
@@ -597,8 +614,8 @@ private struct ClipRow: View {
         }
         .padding(.leading, 8)
         .padding(.trailing, 3)
-        .frame(height: 28)
-        .background(hovering ? Color.white.opacity(0.08) : .clear, in: .rect(cornerRadius: 8))
+        .frame(height: Shelf.rowHeight)
+        .background(hovering ? Color.white.opacity(0.08) : .clear, in: .rect(cornerRadius: 7))
         .onHover { hovering = $0 }
         .help("Pasted \(clip.date.formatted(date: .abbreviated, time: .shortened)) · double-click to copy · right-click for more")
         .contextMenu {
@@ -629,7 +646,7 @@ private struct ClipRow: View {
                 .foregroundStyle(.white.opacity(0.75))
             } else {
                 Text(oneLine(clip.text ?? ""))
-                    .font(.system(size: 12, design: clip.secret ? .monospaced : .default))
+                    .font(.system(size: 11.5, design: clip.secret ? .monospaced : .default))
                     .foregroundStyle(.white.opacity(0.9))
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -659,9 +676,9 @@ private struct RowButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 10, weight: .bold))
+                .font(.system(size: 9, weight: .bold))
                 .foregroundStyle(.white.opacity(hovering ? 1 : 0.8))
-                .frame(width: 24, height: 24)
+                .frame(width: 20, height: 20)
                 .background(.white.opacity(hovering ? 0.28 : 0.14), in: .circle)
                 .contentShape(.circle)
         }
@@ -679,22 +696,22 @@ private struct FileCard: View {
     var body: some View {
         VStack(spacing: 4) {
             Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
-                .resizable().frame(width: 46, height: 46)
+                .resizable().frame(width: 34, height: 34)
                 // Drag it out; dropped somewhere, it leaves the shelf. Double-click opens it.
                 .overlay(FileDragSource(url: url))
             Text(url.lastPathComponent)
-                .font(.system(size: 10)).lineLimit(2).multilineTextAlignment(.center)
-                .frame(width: 72)
+                .font(.system(size: 9.5)).lineLimit(1).truncationMode(.middle)
+                .frame(width: 58)
                 .foregroundStyle(.white)
         }
-        .padding(.vertical, 6)
-        .frame(width: 80, height: 98)
+        .padding(.vertical, 4)
+        .frame(width: 64, height: 62)
         .background(hovering ? Color.white.opacity(0.1) : .clear, in: .rect(cornerRadius: 12))
         .overlay(alignment: .topLeading) {
-            if hovering { CardButton(symbol: "doc.on.doc.fill", help: "Copy") { Shelf.shared.copy(url) }.offset(x: -5, y: -5) }
+            if hovering { CardButton(symbol: "doc.on.doc.fill", help: "Copy") { Shelf.shared.copy(url) }.offset(x: -3, y: -3) }
         }
         .overlay(alignment: .topTrailing) {
-            if hovering { CardButton(symbol: "xmark", help: "Remove from the shelf") { Shelf.shared.remove(url) }.offset(x: 5, y: -5) }
+            if hovering { CardButton(symbol: "xmark", help: "Remove from the shelf") { Shelf.shared.remove(url) }.offset(x: 3, y: -3) }
         }
         .animation(.snappy(duration: 0.18), value: hovering)
         .onHover { hovering = $0 }
@@ -711,9 +728,9 @@ private struct CardButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 11, weight: .bold))
+                .font(.system(size: 9, weight: .bold))
                 .foregroundStyle(.white)
-                .frame(width: 26, height: 26)
+                .frame(width: 20, height: 20)
                 .background(Color(white: hovering ? 0.45 : 0.3), in: .circle)
                 .overlay(Circle().strokeBorder(.black.opacity(0.6), lineWidth: 1.5))
                 .contentShape(.circle)
@@ -761,7 +778,7 @@ private final class FileDragView: NSView, NSDraggingSource {
         let item = NSDraggingItem(pasteboardWriter: url as NSURL)
         let icon = NSWorkspace.shared.icon(forFile: url.path)
         let p = convert(down.locationInWindow, from: nil)
-        item.setDraggingFrame(NSRect(x: p.x - 23, y: p.y - 23, width: 46, height: 46), contents: icon)
+        item.setDraggingFrame(NSRect(x: p.x - 17, y: p.y - 17, width: 34, height: 34), contents: icon)
         beginDraggingSession(with: [item], event: down, source: self)
     }
 
