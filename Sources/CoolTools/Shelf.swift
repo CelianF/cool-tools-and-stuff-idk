@@ -872,11 +872,11 @@ private final class FileDragView: NSView, NSDraggingSource {
 
     override func mouseExited(with event: NSEvent) { hover(false) }
 
-    /// Swipes and the wheel belong to the file list, not to the card.
-    override func scrollWheel(with event: NSEvent) {
-        var view = superview
-        while let v = view, !(v is NSScrollView) { view = v.superview }
-        if let scroll = view as? NSScrollView { scroll.scrollWheel(with: event) } else { super.scrollWheel(with: event) }
+    /// Swipes and the wheel go through this view to the file list under it: for a scroll event it
+    /// isn't there at all (SwiftUI's ScrollView isn't an AppKit ancestor it could forward to).
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        if NSApp.currentEvent?.type == .scrollWheel { return nil }
+        return super.hitTest(point)
     }
 
     required init?(coder: NSCoder) { fatalError() }
