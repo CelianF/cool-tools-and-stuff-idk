@@ -556,9 +556,9 @@ private struct ShelfView: View {
             } else if !shelf.isEmpty {
                 closedContent
                     .frame(width: size.width, height: notch.height)
-                    .transition(.opacity)
-            }
+                }
         }
+        .defaultScrollAnchor(.top)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .contentShape(Rectangle()) // the whole panel takes drops while open
         .dropDestination(for: URL.self) { urls, _ in
@@ -652,7 +652,7 @@ private struct ClipList: View {
         .onScrollGeometryChange(for: Int.self) { g in
             let below = g.contentSize.height - g.contentOffset.y - g.containerSize.height
             return max(Int((below / Shelf.rowHeight).rounded(.up)), 0)
-        } action: { _, n in withAnimation(.easeOut(duration: 0.15)) { hiddenBelow = n } }
+        } action: { _, n in hiddenBelow = n }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // A strong black fade over the bottom of the list, with the count of hidden lines on it.
         .overlay(alignment: .bottom) {
@@ -665,7 +665,7 @@ private struct ClipList: View {
                         .frame(height: 40)
                     HStack(spacing: 4) {
                         Image(systemName: "chevron.down")
-                        Text("\(hiddenBelow) more").monospacedDigit().contentTransition(.numericText())
+                        Text("\(hiddenBelow)").monospacedDigit()
                     }
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(.white)
