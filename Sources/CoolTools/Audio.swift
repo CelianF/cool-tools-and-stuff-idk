@@ -1,5 +1,6 @@
 import AppKit
 import AudioToolbox
+import IOKit.pwr_mgt
 import CoreAudio
 import Observation
 
@@ -163,6 +164,8 @@ final class VolumeMixer {
     @ObservationIgnored private var routes: [String: Route] = [:]
     /// When each app last played: a paused app stays in the list for a while so it can be resumed.
     @ObservationIgnored private var lastPlayed: [String: Date] = [:]
+    @ObservationIgnored private var override: [String: (playing: Bool, date: Date)] = [:]
+    @ObservationIgnored private var assertsWhilePlaying = Set<String>()
     @ObservationIgnored private var timer: Timer?
 
     private init() {
@@ -173,7 +176,7 @@ final class VolumeMixer {
         refresh()
         CA.listen(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyProcessObjectList) { [weak self] in self?.refresh() }
         // "Is playing" has no system-wide notification: poll it gently.
-        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.refresh() }
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.refresh() }
     }
 
     func volume(of app: AudioApp) -> Float { volumes[app.bundleID] ?? 1 }
@@ -206,20 +209,19 @@ final class VolumeMixer {
 
     private func refresh() {
         let system = AudioObjectID(kAudioObjectSystemObject)
-        var grouped: [String: (processes: [AudioObjectID], playing: Bool)] = [:]
+        var grouped: [String: (processes: [AudioObjectID], running: Bool)] = [:]
         for process in CA.array(system, kAudioHardwarePropertyProcessObjectList) {
             let pid: pid_t = CA.get(process, kAudioProcessPropertyPID, default: 0)
-            guard pid != getpid(), let running = NSRunningApplication(processIdentifier: pid) else { continue }
-            // Helper processes (WebKit, Chrome renderers…) belong to the app that owns them.
-            let owner = Self.owningApp(of: running)
-            guard let bundleID = owner.bundleIdentifier else { continue }
-            let playing: UInt32 = CA.get(process, kAudioProcessPropertyIsRunningOutput, default: 0)
+            guard pid != getpid(), let bundleID = Self.owner(of: pid) else { continue }
+            let running: UInt32 = CA.get(process, kAudioProcessPropertyIsRunningOutput, default: 0)
             grouped[bundleID, default: ([], false)].processes.append(process)
-            if playing != 0 { grouped[bundleID]!.playing = true }
+            if running != 0 { grouped[bundleID]!.running = true }
         }
+        let asserting = Self.appsHoldingSleepAssertions()
         let list = grouped.compactMap { id, value -> AudioApp? in
             guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: id).first else { return nil }
-            return AudioApp(bundleID: id, name: app.localizedName ?? id, processes: value.processes, playing: value.playing)
+            return AudioApp(bundleID: id, name: app.localizedName ?? id, processes: value.processes,
+                            playing: isPlaying(id, running: value.running, asserting: asserting.contains(id)))
         }
         .filter { app in
             if app.playing { lastPlayed[app.bundleID] = .now }
@@ -227,7 +229,7 @@ final class VolumeMixer {
         }
         .sorted { ($0.playing ? 0 : 1, $0.name) < ($1.playing ? 0 : 1, $1.name) }
         if list != apps { apps = list }
-        for app in list where routes[app.bundleID]?.processes != app.processes { apply(app) }
+        for app in list { apply(app) }
         // Drop routes of apps that quit.
         for (id, route) in routes where !list.contains(where: { $0.bundleID == id }) {
             route.stop()
@@ -235,9 +237,53 @@ final class VolumeMixer {
         }
     }
 
+    /// Browsers (WebKit, Chromium) keep their audio output open while a video is paused, so "running
+    /// output" alone says nothing. While they really play, though, they hold a sleep assertion
+    /// ("playing audio", "video wake lock"). Once an app has been seen holding one, that becomes its
+    /// truth; other apps go by running output. A click on play/pause wins for a few seconds.
+    private func isPlaying(_ id: String, running: Bool, asserting: Bool) -> Bool {
+        if let o = override[id], Date.now.timeIntervalSince(o.date) < 4 { return o.playing }
+        if asserting { assertsWhilePlaying.insert(id) }
+        guard running else { return false }
+        return assertsWhilePlaying.contains(id) ? asserting : true
+    }
+
+    /// Bundle IDs of apps (helpers folded into their app) holding an idle-sleep assertion.
+    private static func appsHoldingSleepAssertions() -> Set<String> {
+        var dict: Unmanaged<CFDictionary>?
+        guard IOPMCopyAssertionsByProcess(&dict) == kIOReturnSuccess,
+              let byPID = dict?.takeRetainedValue() as? [NSNumber: [[String: Any]]] else { return [] }
+        var ids = Set<String>()
+        for (pid, assertions) in byPID where pid.int32Value != getpid() {
+            let types = assertions.compactMap { $0["AssertType"] as? String }
+            guard types.contains(where: { $0.contains("PreventUserIdle") || $0.contains("NoIdleSleep") || $0.contains("NoDisplaySleep") }),
+                  let id = owner(of: pid.int32Value) else { continue }
+            ids.insert(id)
+        }
+        return ids
+    }
+
+    /// The app a process plays for: the process macOS holds responsible for it (Safari for its
+    /// WebKit GPU process, Chrome for its helpers), else the .app bundle its executable sits in.
+    private static func owner(of pid: pid_t) -> String? {
+        if let responsible = responsiblePID?(pid), responsible > 0, responsible != pid,
+           let app = NSRunningApplication(processIdentifier: responsible), let id = app.bundleIdentifier,
+           app.activationPolicy == .regular {
+            return id
+        }
+        guard let running = NSRunningApplication(processIdentifier: pid) else { return nil }
+        return owningApp(of: running).bundleIdentifier
+    }
+
+    private typealias ResponsibleFn = @convention(c) (pid_t) -> pid_t
+    private static let responsiblePID: ResponsibleFn? = dlsym(dlopen(nil, RTLD_NOW), "responsibility_get_pid_responsible_for_pid")
+        .map { unsafeBitCast($0, to: ResponsibleFn.self) }
+
     private func apply(_ app: AudioApp) {
         let gain = volume(of: app)
-        if gain == 1 {
+        // No tap unless the app plays at another volume than 100 %: an open tap lights macOS'
+        // purple "recording system audio" dot and keeps the Mac from idling.
+        if gain == 1 || !app.playing {
             routes.removeValue(forKey: app.bundleID)?.stop()
             return
         }
@@ -265,8 +311,8 @@ final class VolumeMixer {
         } else {
             MediaKey.post(16) // NX_KEYTYPE_PLAY
         }
-        // The playing flag comes from Core Audio: read it again once the app has reacted.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.refresh() }
+        override[app.bundleID] = (!app.playing, .now)
+        refresh()
     }
 
     private static func owningApp(of app: NSRunningApplication) -> NSRunningApplication {
