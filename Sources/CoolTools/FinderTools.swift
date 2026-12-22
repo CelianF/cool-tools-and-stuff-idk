@@ -32,11 +32,11 @@ enum FinderCutPaste {
         return count == NSPasteboard.general.changeCount
     }
 
-    private static func finderIsFront() -> Bool {
+    static func finderIsFront() -> Bool {
         NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder"
     }
 
-    private static func textFieldFocused() -> Bool {
+    static func textFieldFocused() -> Bool {
         guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return false }
         let app = AXUIElementCreateApplication(pid)
         var focused: CFTypeRef?
@@ -147,6 +147,7 @@ enum FinderNewFile {
     }
 
     static func create(in dir: URL, id: String) {
+        ConversionUndo.forget()
         let url: URL
         do {
             if id.hasPrefix("custom:") {

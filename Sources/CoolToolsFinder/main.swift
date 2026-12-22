@@ -24,6 +24,21 @@ final class CoolToolsFinderSync: FIFinderSync {
         return list
     }
 
+    /// Finder only asks for a menu inside the folders declared here: without this, nothing shows up.
+    override init() {
+        super.init()
+        watchAllVolumes()
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
+            center.addObserver(self, selector: #selector(watchAllVolumes), name: name, object: nil)
+        }
+    }
+
+    @objc private func watchAllVolumes() {
+        let volumes = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: nil, options: [.skipHiddenVolumes]) ?? []
+        FIFinderSyncController.default().directoryURLs = Set(volumes + [URL(fileURLWithPath: "/")])
+    }
+
     override func menu(for menuKind: FIMenuKind) -> NSMenu? {
         guard menuKind == .contextualMenuForContainer || menuKind == .contextualMenuForItems else { return nil }
         let menu = NSMenu(title: "")
@@ -44,7 +59,7 @@ final class CoolToolsFinderSync: FIFinderSync {
         newFile.submenu = sub
         menu.addItem(newFile)
 
-        if menuKind == .contextualMenuForItems, !heicSelection().isEmpty {
+        if menuKind == .contextualMenuForItems, !imageSelection().isEmpty {
             let convert = NSMenuItem(title: "Convert to PNG", action: #selector(convertToPNG(_:)), keyEquivalent: "")
             convert.target = self
             menu.addItem(convert)
@@ -58,7 +73,7 @@ final class CoolToolsFinderSync: FIFinderSync {
     }
 
     @objc private func convertToPNG(_ sender: NSMenuItem) {
-        send(["action": "convertPNG", "paths": heicSelection().map(\.path)])
+        send(["action": "convertPNG", "paths": imageSelection().map(\.path)])
     }
 
     /// The folder the menu was opened on; a right-clicked folder counts as "inside it".
@@ -68,9 +83,9 @@ final class CoolToolsFinderSync: FIFinderSync {
         return controller.targetedURL()
     }
 
-    private func heicSelection() -> [URL] {
+    private func imageSelection() -> [URL] {
         (FIFinderSyncController.default().selectedItemURLs() ?? []).filter {
-            ["heic", "heif"].contains($0.pathExtension.lowercased())
+            ["heic", "heif", "webp"].contains($0.pathExtension.lowercased())
         }
     }
 

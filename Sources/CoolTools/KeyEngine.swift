@@ -165,7 +165,7 @@ final class KeyEngine {
         if holding?.key == key { return true }
         if let finder = FinderCutPaste.handle(key, mods, down: down, isRepeat: isRepeat) { return finder }
         if InstantQuit.handle(key, mods, isRepeat: isRepeat) || Shelf.shared.handlePaste(key, mods, isRepeat: isRepeat)
-            || Shelf.shared.handleEscape(key, mods) {
+            || Shelf.shared.handleEscape(key, mods) || ConversionUndo.handle(key, mods, isRepeat: isRepeat) {
             swallowed.insert(key)
             return true
         }

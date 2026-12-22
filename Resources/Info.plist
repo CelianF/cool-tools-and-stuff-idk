@@ -44,8 +44,6 @@
             <dict/>
             <key>NSSendFileTypes</key>
             <array>
-                <string>public.heic</string>
-                <string>public.heif</string>
                 <string>public.folder</string>
             </array>
         </dict>
