@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.3.2 — 2026-12-22
+
+### New
+
+- **Hide macOS 27.3's privacy pill** (Settings → General, off by default). The “System & App Protection Override” pill, and the icon macOS puts in its place, stay hidden while only apps you ignore use that access.
+  - Settings lists the apps that use it, with a checkbox to ignore each one. Verified apps (signed by Apple, from the App Store, or notarized) are checked to start with; any other app brings the pill back.
+  - macOS asks you to allow access to two of its settings files. Turning the option off puts everything back.
+  - The method comes from [Disbar](https://github.com/stuible/disbar). It isn't an official macOS setting, so a macOS update could break it.
+- **WebP to PNG.** Convert to PNG now takes WebP images as well as HEIC.
+- **⌘Z undoes a conversion.** In Finder, within 5 minutes: the originals come back from the Trash and the PNGs go to it.
+
+### Fixed
+
+- **Finder's right-click menu.** New File and Convert to PNG were missing in 1.3.0 and 1.3.1.
+- **Convert to PNG** no longer shows twice on images. On folders, it's still in the Services menu.
+
 ## 1.3.1 — 2026-12-21
 
 ### New
