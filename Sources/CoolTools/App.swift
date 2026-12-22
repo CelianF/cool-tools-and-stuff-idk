@@ -34,6 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if AppSettings.shared.screenTextHoldCommand { Reader.warmUp() }
         Shelf.shared.update()
         FinderNewFile.listen()
+        ProtectionPill.shared.startIfEnabled()
         FinderExtension.enableIfNeeded()
         NSApp.servicesProvider = ServiceProvider()
         NSUpdateDynamicServices()

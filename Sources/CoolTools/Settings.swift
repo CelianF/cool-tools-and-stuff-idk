@@ -156,6 +156,7 @@ final class AppSettings {
     /// Built-in New File types shown in Finder's menu (by extension).
     var newFileTypes: [String] { didSet { store.set(newFileTypes, forKey: "newFileTypes"); FinderNewFile.syncMenu() } }
     var screenTextHoldCommand: Bool { didSet { store.set(screenTextHoldCommand, forKey: "screenTextHoldCommand") } }
+    var hideProtectionPill: Bool { didSet { store.set(hideProtectionPill, forKey: "hideProtectionPill") } }
     var instantQuit: Bool { didSet { store.set(instantQuit, forKey: "instantQuit") } }
     var shelfEnabled: Bool { didSet { store.set(shelfEnabled, forKey: "shelfEnabled") } }
     var shelfSecretAuth: Bool { didSet { store.set(shelfSecretAuth, forKey: "shelfSecretAuth") } }
@@ -204,6 +205,7 @@ final class AppSettings {
         cornersHiddenInScreenshots = store.bool(forKey: "cornersHiddenInScreenshots")
         heicTrashOriginals = store.bool(forKey: "heicTrashOriginals")
         finderCutPaste = store.bool(forKey: "finderCutPaste")
+        hideProtectionPill = store.bool(forKey: "hideProtectionPill")
         instantQuit = store.bool(forKey: "instantQuit")
         screenTextHoldCommand = store.bool(forKey: "screenTextHoldCommand")
         shelfEnabled = store.bool(forKey: "shelfEnabled")

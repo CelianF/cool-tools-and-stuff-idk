@@ -29,6 +29,7 @@ struct SettingsView: View {
 private struct GeneralPane: View {
     @Bindable private var settings = AppSettings.shared
     private let engine = KeyEngine.shared
+    private let pill = ProtectionPill.shared
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     private let karabinerRunning = NSWorkspace.shared.runningApplications
         .contains { $0.bundleIdentifier?.hasPrefix("org.pqrs") == true }
@@ -69,6 +70,44 @@ private struct GeneralPane: View {
                 Toggle("Show menu bar icon", isOn: $settings.showMenuBarIcon)
                 if !settings.showMenuBarIcon {
                     Text("Open Cool Tools again from Applications to get back here.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if #available(macOS 27.3, *) {
+                Section("macOS privacy pill") {
+                    Toggle("Hide it for ignored apps", isOn: Binding(get: { settings.hideProtectionPill }, set: { on in
+                        if on { settings.hideProtectionPill = pill.enable() } else { settings.hideProtectionPill = false; pill.disable() }
+                    }))
+                    switch pill.status {
+                    case .off: EmptyView()
+                    case .hidden: Label("Hidden: only ignored apps are using this access", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    case .shown(let apps): Label("Shown because of \(apps.joined(separator: ", "))", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    case .needsAccess:
+                        LabeledContent {
+                            Button("Allow…") { _ = pill.enable() }
+                        } label: {
+                            Label("Cool Tools needs access to two macOS settings files", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        }
+                    case .unsupported: Label("This version of macOS stores its menu bar list differently.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    }
+                    if settings.hideProtectionPill {
+                        ForEach(pill.apps) { app in
+                            Toggle(isOn: Binding(get: { app.ignored }, set: { pill.setIgnored($0, app) })) {
+                                HStack {
+                                    Image(nsImage: app.path.map { NSWorkspace.shared.icon(forFile: $0) } ?? NSWorkspace.shared.icon(for: .application))
+                                        .resizable().frame(width: 24, height: 24)
+                                    VStack(alignment: .leading) {
+                                        Text(app.name)
+                                        Text(app.id == Bundle.main.bundleIdentifier ? "This app" : app.verified ? "Verified" : "Not verified")
+                                            .font(.caption).foregroundStyle(app.verified ? Color.secondary : .orange)
+                                    }
+                                }
+                            }
+                            .toggleStyle(.checkbox)
+                            .help(app.path ?? app.id)
+                        }
+                    }
+                    Text("The “System & App Protection Override” pill shows which apps can control your Mac or read the keyboard. Check the apps to ignore: the pill comes back while any other app uses this access. Verified apps (signed by Apple, from the App Store, or notarized by Apple) are checked to start with.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -480,14 +519,14 @@ private struct HEICPane: View {
                         }
                     }
                 }
-                Text("Right-click in a Finder window → New File, or on HEIC images → Convert to PNG.")
+                Text("Right-click in a Finder window → New File, or on HEIC or WebP images → Convert to PNG.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             NewFileSection()
             Section {
                 VStack(spacing: 8) {
                     Image(systemName: "photo.on.rectangle.angled").font(.system(size: 34, weight: .light))
-                    Text("Drop HEIC images or folders here").font(.headline)
+                    Text("Drop HEIC or WebP images, or folders, here").font(.headline)
                     Text("The PNGs are saved next to the originals.").font(.caption).foregroundStyle(.secondary)
                     Button("Choose Files…") { HEICConverter.chooseAndConvert() }
                 }
@@ -500,9 +539,9 @@ private struct HEICPane: View {
                     return true
                 } isTargeted: { targeted = $0 }
             } header: {
-                Text("HEIC to PNG")
+                Text("HEIC and WebP to PNG")
             } footer: {
-                Text("In Finder: right-click HEIC images → Convert to PNG (or a folder → Services → Convert to PNG). Orientation, colour profile, full resolution and metadata are kept.")
+                Text("In Finder: right-click HEIC or WebP images → Convert to PNG (or a folder → Services → Convert to PNG); ⌘Z undoes it. Orientation, colour profile, full resolution and metadata are kept.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {

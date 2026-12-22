@@ -25,8 +25,12 @@ It also does what these apps did, so they don't need to be installed:
   CPU and RAM can also go in the menu bar. Settings → Monitor graphs them.
 - **Displaperture** — rounded screen corners: radius, circular or continuous shape, top and/or bottom,
   all / built-in / external displays.
-- **HEIC → PNG** — in Finder, right-click HEIC images → *Convert to PNG* (a folder: Services →
-  *Convert to PNG*, or drop it on Settings → Finder). PNGs go next to the originals.
+- **HEIC and WebP → PNG** — in Finder, right-click the images → *Convert to PNG* (a folder: Services →
+  *Convert to PNG*, or drop it on Settings → Finder). PNGs go next to the originals; ⌘Z undoes it.
+
+- **macOS privacy pill** (27.3 and later, off by default) — hides the “System & App Protection Override”
+  pill while only apps you ignore use that access; any other app brings it back. Settings → General lists
+  them, with verified apps (Apple, App Store or notarized) ignored to start with. Method from [Disbar](https://github.com/stuible/disbar).
 
 And a few from [Vorssaint](https://github.com/vorssaint/vorssaint-utils), rewritten from scratch:
 
