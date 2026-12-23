@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.0 — 2026-12-23
+
+### New
+
+- **Softer menu bar in full screen** (Settings → General, off by default). When the menu bar stays visible over a full-screen app, its text and icons are dimmed by the amount you choose.
+- **The mixer opens from macOS 27.3's Now Playing bubble** (Settings → Audio, off by default). Click the bubble for the mixer, scroll on it to change the volume, ⌥-click it for Apple's player.
+- **Current track in the volume mixer:** title, artist, position, previous / play / next, and the cover for Music. macOS follows one player at a time; every app that plays still has its own volume.
+
 ## 1.3.2 — 2026-12-22
 
 ### New
