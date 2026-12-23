@@ -157,6 +157,10 @@ final class AppSettings {
     var newFileTypes: [String] { didSet { store.set(newFileTypes, forKey: "newFileTypes"); FinderNewFile.syncMenu() } }
     var screenTextHoldCommand: Bool { didSet { store.set(screenTextHoldCommand, forKey: "screenTextHoldCommand") } }
     var hideProtectionPill: Bool { didSet { store.set(hideProtectionPill, forKey: "hideProtectionPill") } }
+    var audioBubble: Bool { didSet { store.set(audioBubble, forKey: "audioBubble"); AudioBubble.shared.update() } }
+    var dimMenuBar: Bool { didSet { store.set(dimMenuBar, forKey: "dimMenuBar"); MenuBarDimmer.update() } }
+    /// How much darker the text and icons get, 0…1.
+    var dimMenuBarAmount: Double { didSet { store.set(dimMenuBarAmount, forKey: "dimMenuBarAmount"); MenuBarDimmer.update() } }
     var instantQuit: Bool { didSet { store.set(instantQuit, forKey: "instantQuit") } }
     var shelfEnabled: Bool { didSet { store.set(shelfEnabled, forKey: "shelfEnabled") } }
     var shelfSecretAuth: Bool { didSet { store.set(shelfSecretAuth, forKey: "shelfSecretAuth") } }
@@ -172,6 +176,7 @@ final class AppSettings {
             "thermalInMenuBar": false, "menuBarCPU": false, "menuBarMemory": false, "thermalFahrenheit": false, "thermalInterval": 2.0, "thermalAlert": true,
             "cornersEnabled": true, "cornerRadius": 10.0, "cornerContinuous": true, "cornersTop": true, "cornersBottom": true,
             "cornerDisplays": CornerDisplays.all.rawValue, "cornersHiddenInScreenshots": true,
+            "dimMenuBarAmount": 0.3,
             "heicTrashOriginals": false, "finderCutPaste": true, "instantQuit": true, "screenTextHoldCommand": true, "shelfEnabled": true, "shelfSecretAuth": true, "heicRevealInFinder": true,
         ])
         // Keep the user's bindings across versions: drop actions that no longer exist, add new ones with their defaults.
@@ -206,6 +211,9 @@ final class AppSettings {
         heicTrashOriginals = store.bool(forKey: "heicTrashOriginals")
         finderCutPaste = store.bool(forKey: "finderCutPaste")
         hideProtectionPill = store.bool(forKey: "hideProtectionPill")
+        audioBubble = store.bool(forKey: "audioBubble")
+        dimMenuBar = store.bool(forKey: "dimMenuBar")
+        dimMenuBarAmount = store.double(forKey: "dimMenuBarAmount")
         instantQuit = store.bool(forKey: "instantQuit")
         screenTextHoldCommand = store.bool(forKey: "screenTextHoldCommand")
         shelfEnabled = store.bool(forKey: "shelfEnabled")

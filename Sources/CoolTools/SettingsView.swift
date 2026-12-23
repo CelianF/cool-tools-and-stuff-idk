@@ -73,6 +73,19 @@ private struct GeneralPane: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
+            Section("Menu bar in full screen") {
+                Toggle("Dim the text and icons", isOn: $settings.dimMenuBar)
+                if settings.dimMenuBar {
+                    LabeledContent("Amount") {
+                        HStack {
+                            Slider(value: $settings.dimMenuBarAmount, in: 0.1...0.7)
+                            Text("\(Int((settings.dimMenuBarAmount * 100).rounded())) %").monospacedDigit().frame(width: 44)
+                        }
+                    }
+                }
+                Text("White on the black bar turns grey, and coloured icons get darker too. It needs the menu bar to stay visible: System Settings → Menu Bar → Automatically hide and show the menu bar → Never.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if #available(macOS 27.3, *) {
                 Section("macOS privacy pill") {
                     Toggle("Hide it for ignored apps", isOn: Binding(get: { settings.hideProtectionPill }, set: { on in
@@ -558,6 +571,7 @@ private struct HEICPane: View {
 private struct AudioPane: View {
     private let outputs = AudioOutputs.shared
     private let mixer = VolumeMixer.shared
+    @Bindable private var settings = AppSettings.shared
 
     var body: some View {
         Form {
@@ -586,6 +600,10 @@ private struct AudioPane: View {
                             if let icon = app.icon { Image(nsImage: icon).resizable().frame(width: 18, height: 18) }
                         }
                     }
+                }
+                if #available(macOS 27.3, *) {
+                    Toggle("Open it from macOS’ Now Playing bubble", isOn: $settings.audioBubble)
+                        .help("Click the bubble in the menu bar for the mixer, scroll on it for the volume. ⌥-click opens Apple’s player.")
                 }
                 Button("Reset All to 100 %") { mixer.resetAll() }.disabled(mixer.volumes.isEmpty)
                 Button("Open Volume Mixer") { MixerPanel.show() }

@@ -25,7 +25,7 @@
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSAppleEventsUsageDescription</key>
-    <string>Cool Tools' volume mixer asks Music and Spotify to play or pause.</string>
+    <string>Cool Tools' volume mixer asks Music and Spotify to play or pause, and Music for the current cover.</string>
     <key>NSAudioCaptureUsageDescription</key>
     <string>Cool Tools' volume mixer changes the volume of each app by routing its sound through the mixer. Nothing is recorded or saved.</string>
     <key>NSServices</key>

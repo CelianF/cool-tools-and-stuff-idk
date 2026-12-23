@@ -29,8 +29,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Thermal.shared.start()
         StatusMenu.shared.install()
         ScreenCorners.update()
+        MenuBarDimmer.update()
         _ = AudioOutputs.shared
         VolumeMixer.shared.start()
+        AudioBubble.shared.update()
         if AppSettings.shared.screenTextHoldCommand { Reader.warmUp() }
         Shelf.shared.update()
         FinderNewFile.listen()

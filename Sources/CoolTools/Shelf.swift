@@ -423,7 +423,8 @@ final class Shelf {
         // Never in screenshots, recordings or screen sharing: it may show what you pasted.
         p.sharingType = .none
         // Above the menu bar, so the shelf grows out of the notch.
-        p.level = NSWindow.Level(Int(CGWindowLevelForKey(.mainMenuWindow)) + 2)
+        // Above MenuBarDimmer (+3), which must not darken the open shelf.
+        p.level = NSWindow.Level(Int(CGWindowLevelForKey(.mainMenuWindow)) + 4)
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         p.contentView = NSHostingView(rootView: ShelfView(notch: notch.size))
         p.setFrame(panelFrame, display: false)
